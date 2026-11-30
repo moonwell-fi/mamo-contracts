@@ -79,11 +79,10 @@ DEEP=$STATE_DIR/deep.tsv
 ANNOTATED=$STATE_DIR/annotated.tsv
 TWAP_WINDOW=$(call "$STOCK_REGISTRY" 'twapWindow()(uint32)')
 # The ring these pools are grown to, derived the way StockAccountsPoolReadiness derives it rather than
-# pinned at a number that happens to cover today's window: one observation per Base block, times the
-# headroom factor.
-BLOCK_SECONDS=2
-RING_HEADROOM=2
-RING=$(((TWAP_WINDOW / BLOCK_SECONDS) * RING_HEADROOM))
+# pinned at a number that happens to cover today's window: at most one observation per distinct timestamp,
+# Base's moves by 1 s, and with the newest written now N slots reach back N - 1 seconds, so window + 1.
+SECONDS_PER_OBSERVATION=1
+RING=$((TWAP_WINDOW / SECONDS_PER_OBSERVATION + 1))
 
 deep_pools >"$DEEP"
 annotate "$DEEP" >"$ANNOTATED"

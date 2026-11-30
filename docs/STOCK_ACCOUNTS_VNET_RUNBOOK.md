@@ -408,10 +408,12 @@ The check simulates against a Base fork and sends nothing; for a short pool it p
 and `--broadcast --account mamo-test`, sending `increaseObservationCardinalityNext` from the deployer.
 Run the check again afterwards; only that read says what is on chain.
 
-The target is `twapWindow / 2 x 2`, capped at `type(uint16).max`: Base produces a block about every two
-seconds, so a 180-second window needs about 90 observations, and the ring is sized at twice that for
-headroom — **180 for the configured 180-second window**. `twapWindow` is read from the deployed
-registry when `STOCK_ACCOUNT_REGISTRY` is in the address book, and from the deploy config before that.
+The target is the checker's history (`twapWindow` plus its 1,800-second baseline) plus one, capped at
+`type(uint16).max`: a pool writes at most one observation per distinct block timestamp, Base's timestamp
+advances by one second, and `observe` needs its oldest slot at or before `now - history`, so a ring of N
+slots reaches back N - 1 seconds — **1,981 for the configured 180-second window**. `twapWindow` is read
+from the deployed registry when `STOCK_ACCOUNT_REGISTRY` is in the address book, and from the deploy
+config before that. The run below predates the baseline and the per-second model (its target was 180).
 
 The grow step only sends `increaseObservationCardinalityNext` to a pool whose `observationCardinalityNext`
 is below the target, so a second grow run sends nothing. All twelve pools already sit above it (2048 on

@@ -15,9 +15,9 @@ import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
  * @title StockAccountsPoolReadiness
  * @notice Checks the observation ring of every PoolTwap pool in the token list against the history the price
  *         checker reads (TWAP window plus its baseline), and with GROW=1 grows the short ones
- * @dev Base blocks are about two seconds, so a history needs about history / 2 observations; the ring is
- *      sized at twice that for headroom. A pool already at or above the target is left alone, which
- *      makes a second grow run send nothing
+ * @dev A pool writes at most one observation per distinct block timestamp, and Base timestamps advance by
+ *      one second (several blocks share each second), so a history of S seconds needs S + 1 slots. A pool
+ *      already at or above the target is left alone, which makes a second grow run send nothing
  * @dev Env: DEPLOY_ENV (default 8453_TESTING), ADDRESSES_PATH (default ./addresses),
  *      POOLS (optional comma-separated pool list, used instead of the token list),
  *      GROW (default 0; non-zero sends the grow, only meaningful under --broadcast)
@@ -25,11 +25,8 @@ import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 contract StockAccountsPoolReadiness is Script {
     string internal constant REGISTRY_NAME = "STOCK_ACCOUNT_REGISTRY";
 
-    /// @notice Seconds per Base block, the rate at which a pool writes observations
-    uint256 internal constant BLOCK_SECONDS = 2;
-
-    /// @notice How many times the window's own observation count the ring is sized at
-    uint256 internal constant RING_HEADROOM = 2;
+    /// @notice Minimum seconds between two observations: one per distinct timestamp, and Base's moves by 1 s
+    uint256 internal constant SECONDS_PER_OBSERVATION = 1;
 
     /// @notice Seconds before the TWAP window the price checker compares against (023's BASELINE_WINDOW)
     uint32 internal constant BASELINE_WINDOW = 1800;
@@ -71,12 +68,11 @@ contract StockAccountsPoolReadiness is Script {
         return configLoader.getConfig().twapWindow;
     }
 
-    /// @notice Observations a window needs at Base's block rate, times the headroom factor
-    /// @dev BLOCK_SECONDS and RING_HEADROOM are both 2 today, so the two cancel and the target equals
-    ///      the history in seconds: 1,980 for the 180-second window and 1,800-second baseline. They are named rather than
-    ///      folded away because moving either one is what changes the target
+    /// @notice Slots `observe(history)` needs when every second carries a write, the densest a pool can fill
+    /// @dev Oracle "OLD" requires the oldest slot at or before now - history; with the newest written at now,
+    ///      N slots reach back N - 1 seconds, so N = history + 1: 1,981 for the 180 s window plus 1,800 s baseline
     function _requiredCardinality(uint32 twapWindow) internal pure returns (uint16) {
-        uint256 required = (uint256(twapWindow) / BLOCK_SECONDS) * RING_HEADROOM;
+        uint256 required = uint256(twapWindow) / SECONDS_PER_OBSERVATION + 1;
         return required > type(uint16).max ? type(uint16).max : uint16(required);
     }
 
