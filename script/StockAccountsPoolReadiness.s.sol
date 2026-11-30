@@ -43,12 +43,12 @@ contract StockAccountsPoolReadiness is Script {
         configLoader = new StockAccountsConfig(string.concat("./deploy/stock-accounts/", environment, ".json"));
 
         bool grow = vm.envOr("GROW", uint256(0)) != 0;
-        uint32 twapWindow = _twapWindow() + BASELINE_WINDOW;
-        uint16 required = _requiredCardinality(twapWindow);
+        uint32 history = _twapWindow() + BASELINE_WINDOW;
+        uint16 required = _requiredCardinality(history);
 
         console.log(
             "twap window plus baseline: %s seconds, required cardinality: %s",
-            vm.toString(uint256(twapWindow)),
+            vm.toString(uint256(history)),
             vm.toString(uint256(required))
         );
 
@@ -56,7 +56,7 @@ contract StockAccountsPoolReadiness is Script {
         require(pools.length != 0, "Pool readiness: no pools to check");
 
         for (uint256 i = 0; i < pools.length; i++) {
-            _check(symbols[i], ICLPool(pools[i]), twapWindow, required, grow);
+            _check(symbols[i], ICLPool(pools[i]), history, required, grow);
         }
     }
 
@@ -71,8 +71,8 @@ contract StockAccountsPoolReadiness is Script {
     /// @notice Slots `observe(history)` needs when every second carries a write, the densest a pool can fill
     /// @dev Oracle "OLD" requires the oldest slot at or before now - history; with the newest written at now,
     ///      N slots reach back N - 1 seconds, so N = history + 1: 1,981 for the 180 s window plus 1,800 s baseline
-    function _requiredCardinality(uint32 twapWindow) internal pure returns (uint16) {
-        uint256 required = uint256(twapWindow) / SECONDS_PER_OBSERVATION + 1;
+    function _requiredCardinality(uint32 history) internal pure returns (uint16) {
+        uint256 required = uint256(history) / SECONDS_PER_OBSERVATION + 1;
         return required > type(uint16).max ? type(uint16).max : uint16(required);
     }
 
@@ -111,7 +111,7 @@ contract StockAccountsPoolReadiness is Script {
     ///         serves the window
     /// @dev The observe result is information only: a freshly grown ring still has to fill with blocks,
     ///      so a "no" right after a grow is expected rather than a failure
-    function _check(string memory symbol, ICLPool pool, uint32 twapWindow, uint16 required, bool grow) internal {
+    function _check(string memory symbol, ICLPool pool, uint32 history, uint16 required, bool grow) internal {
         (,,, uint16 cardinality, uint16 next,) = pool.slot0();
 
         console.log(
@@ -138,7 +138,7 @@ contract StockAccountsPoolReadiness is Script {
         }
 
         uint32[] memory secondsAgos = new uint32[](2);
-        secondsAgos[0] = twapWindow;
+        secondsAgos[0] = history;
         secondsAgos[1] = 0;
 
         try pool.observe(secondsAgos) {

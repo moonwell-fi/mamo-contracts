@@ -78,9 +78,9 @@ CANDIDATES=$STATE_DIR/candidates.tsv
 DEEP=$STATE_DIR/deep.tsv
 ANNOTATED=$STATE_DIR/annotated.tsv
 TWAP_WINDOW=$(call "$STOCK_REGISTRY" 'twapWindow()(uint32)')
-# The ring these pools are grown to, derived the way StockAccountsPoolReadiness derives it rather than
-# pinned at a number that happens to cover today's window: at most one observation per distinct timestamp,
-# Base's moves by 1 s, and with the newest written now N slots reach back N - 1 seconds, so window + 1.
+# Same formula as StockAccountsPoolReadiness (one observation per 1 s timestamp, N slots reach back N - 1 s),
+# but history here is the window alone: annotate calls observe([TWAP_WINDOW, 0]). If the vnet moves to the
+# 023 checker, RING must be window + baseline + 1.
 SECONDS_PER_OBSERVATION=1
 RING=$((TWAP_WINDOW / SECONDS_PER_OBSERVATION + 1))
 

@@ -416,8 +416,8 @@ from the deployed registry when `STOCK_ACCOUNT_REGISTRY` is in the address book,
 config before that. The run below predates the baseline and the per-second model (its target was 180).
 
 The grow step only sends `increaseObservationCardinalityNext` to a pool whose `observationCardinalityNext`
-is below the target, so a second grow run sends nothing. All twelve pools already sit above it (2048 on
-most, 1000 on the MUc and PLTRc pools, 8000 on NVDAc) and are untouched:
+is below the target, so a second grow run sends nothing. With the 1,981 target, the MSTRc, MUc and PLTRc
+pools (1801) need a grow; the others sit above it and are untouched. The output below is from that older run:
 
 ```
 twap window: 180 seconds, required cardinality: 180
