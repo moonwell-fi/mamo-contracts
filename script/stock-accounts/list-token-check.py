@@ -42,7 +42,9 @@ class Rpc:
         last = None
         for attempt in range(tries):
             try:
-                req = urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json"})
+                # Cloudflare in front of the RPC refuses Python's default User-Agent (error 1010), so name ourselves.
+                req = urllib.request.Request(self.url, data=body, headers={
+                    "Content-Type": "application/json", "User-Agent": "mamo-list-token-check/1.0"})
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     out = json.load(resp)
                 self.calls += 1
@@ -119,6 +121,7 @@ class Chain:
     def __init__(self, rpc, block_tag):
         self.rpc = rpc
         self.tag = block_tag
+        self.chunk = 1000
 
     def call(self, to, sig, *args, frm=None, block=None):
         tx = {"to": to, "data": calldata(sig, *args)}
@@ -147,8 +150,11 @@ class Chain:
     def ts(self, n):
         return int(self.block(n)["timestamp"], 16)
 
-    def logs(self, address, frm, to, topics=None, chunk=50000):
-        """Chunked eth_getLogs with a shrinking chunk on failure. Never silently drops a range."""
+    def logs(self, address, frm, to, topics=None, chunk=None):
+        """Chunked eth_getLogs with a shrinking chunk on failure. Never silently drops a range.
+        `chunk` is a ceiling: the RPC's range cap (see --chunk). It is never regrown past."""
+        cap = chunk or self.chunk
+        chunk = cap
         out = []
         b = frm
         while b <= to:
@@ -159,13 +165,25 @@ class Chain:
             try:
                 out += self.rpc("eth_getLogs", [f], tries=2)
                 b = e + 1
-                chunk = min(50000, chunk * 2)
+                chunk = min(cap, chunk * 2)
             except RpcError:
-                if chunk <= 500:
+                if chunk <= 100:
                     raise
                 chunk //= 4
         out.sort(key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16)))
         return out
+
+    def recent_logs(self, address, topics, want, floor, to):
+        """The newest `want` matching logs, scanning backwards from `to` and stopping at `floor`.
+        Returns (logs, blocks scanned)."""
+        out = []
+        e = to
+        step = self.chunk * 20
+        while e >= floor and len(out) < want:
+            b = max(floor, e - step + 1)
+            out = self.logs(address, b, e, topics) + out
+            e = b - 1
+        return out, to - max(e, floor - 1)
 
     def block_at_or_after(self, target_ts, lo, hi):
         """First block whose timestamp >= target_ts, by bisection on block timestamps (no block-time guess)."""
@@ -239,6 +257,8 @@ def main():
     ap.add_argument("--recheck", action="store_true", help="token is already listed: pool-health guards only")
     ap.add_argument("--addresses", default="addresses/8453.json")
     ap.add_argument("--clips", default="1000,10000,25000,50000,100000", help="USDC clip sizes for the impact table")
+    ap.add_argument("--chunk", type=int, default=1000,
+                    help="eth_getLogs block span per call (default 1000: rpc.moonwell.fi answers that in 0.3 s, refuses above 2000)")
     args = ap.parse_args()
 
     url = os.environ.get("BASE_RPC_URL")
@@ -252,6 +272,7 @@ def main():
 
     head = args.to_block or int(rpc("eth_blockNumber", []), 16)
     ch = Chain(rpc, hex(head))
+    ch.chunk = args.chunk
     rep = Report()
     book = {e["name"]: e["addr"] for e in json.load(open(args.addresses))}
     for name in ("STOCK_ACCOUNT_REGISTRY", MULTISIG_BOOK_NAME, "AERODROME_SLIPSTREAM_V3_METAQUOTER"):
@@ -316,26 +337,26 @@ def main():
     # Who mints it: the issuer's minter key and mint contract must be the ones that mint the listed tokens.
     if ref:
         try:
-            mints = ch.logs(token, ch.creation_block(token, head), head, [TOPIC_TRANSFER, ZERO_WORD])
-            ref_mints = ch.logs(ref, max(0, head - 2_000_000), head, [TOPIC_TRANSFER, ZERO_WORD])
-            if not ref_mints:
-                ref_mints = ch.logs(ref, 0, head, [TOPIC_TRANSFER, ZERO_WORD])
+            # Only the newest mints are inspected (the issuer's key and mint contract do not change), scanning
+            # backwards so a long-lived token does not cost its whole history in eth_getLogs calls.
+            mints, scanned = ch.recent_logs(token, [TOPIC_TRANSFER, ZERO_WORD], 5, ch.creation_block(token, head), head)
+            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, max(0, head - 2_000_000), head)
             senders = set()
             targets = set()
-            for lg in mints[-25:]:
+            for lg in mints[-5:]:
                 tx = rpc("eth_getTransactionByHash", [lg["transactionHash"]])
                 senders.add(tx["from"].lower())
                 targets.add((tx["to"] or "").lower())
             ref_senders = set()
             ref_targets = set()
-            for lg in ref_mints[-10:]:
+            for lg in ref_mints[-3:]:
                 tx = rpc("eth_getTransactionByHash", [lg["transactionHash"]])
                 ref_senders.add(tx["from"].lower())
                 ref_targets.add((tx["to"] or "").lower())
             same = bool(mints) and senders <= ref_senders and targets <= ref_targets
             rep.check(same, "mints come from the listed tokens' minter",
-                      "%d mints (last %d checked), sender(s) %s via %s%s" % (
-                          len(mints), min(25, len(mints)), ", ".join(s[:10] for s in senders) or "-", ", ".join(t[:10] for t in targets) or "-",
+                      "last %d mint(s) in %s blocks, sender(s) %s via %s%s" % (
+                          min(5, len(mints)), f"{scanned:,}", ", ".join(s[:10] for s in senders) or "-", ", ".join(t[:10] for t in targets) or "-",
                           "" if same else "; reference %s uses %s via %s" % (
                               ref[:10], ", ".join(s[:10] for s in ref_senders), ", ".join(t[:10] for t in ref_targets))))
         except RpcError as e:

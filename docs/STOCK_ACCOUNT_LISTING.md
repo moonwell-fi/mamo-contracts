@@ -28,7 +28,12 @@ python3 script/stock-accounts/list-token-check.py <token> --to-block <n> # repla
 Exit code 1 when a blocking guard fails. The calldata, the expected `safeTxHash` at the Safe's live
 nonce and `<out>/safe-tx-builder.json` are printed at the end either way, so a run that is still
 blocked today needs no re-encoding tomorrow: only the `safeTxHash` moves with the nonce. A run takes
-several minutes; most of it is the log scan.
+about six minutes; most of it is the log scan.
+
+`eth_getLogs` goes out in `--chunk` blocks per call (default 1000). That is what `rpc.moonwell.fi`
+answers quickly: 1001 to 2000 blocks fall over to a slow upstream and anything larger is refused
+(December 2026). Raise it for an RPC without that cap. The mint guard looks at the newest five
+mints only, scanning backwards, so a token's age does not change the run time.
 
 ## What each guard catches
 
