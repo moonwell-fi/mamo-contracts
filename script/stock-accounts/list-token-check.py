@@ -58,8 +58,19 @@ class Rpc:
                 last = e
             except Exception as e:  # noqa: BLE001 - transport errors are retried, nothing else is swallowed
                 last = e
-            time.sleep(1.5 * (attempt + 1))
+            if attempt + 1 < tries:
+                time.sleep(1.5 * (attempt + 1))
+        if isinstance(last, RpcError):
+            raise last  # keep the JSON-RPC payload so the caller can tell a range refusal from a transport error
         raise RpcError("rpc %s failed after %d tries: %s" % (method, tries, type(last).__name__))
+
+
+def is_range_error(e):
+    """eth_getLogs refused for span, not for a transient reason (erpc -32012 or a 'range' message)."""
+    err = e.args[0] if e.args else None
+    if not isinstance(err, dict):
+        return False
+    return err.get("code") == -32012 or "range" in str(err.get("message", "")).lower()
 
 
 class RpcError(Exception):
@@ -151,25 +162,37 @@ class Chain:
         return int(self.block(n)["timestamp"], 16)
 
     def logs(self, address, frm, to, topics=None, chunk=None):
-        """Chunked eth_getLogs with a shrinking chunk on failure. Never silently drops a range.
-        `chunk` is a ceiling: the RPC's range cap (see --chunk). It is never regrown past."""
+        """Chunked eth_getLogs. Never silently drops a range.
+        `chunk` is the ceiling (see --chunk). A range refusal halves the ceiling at once, with no backoff, so a
+        ceiling above the RPC's cap settles under it. A transient failure is retried with backoff, halving the
+        span every second failure, and gives up after six in a row."""
         cap = chunk or self.chunk
         chunk = cap
         out = []
         b = frm
+        fails = 0
         while b <= to:
             e = min(to, b + chunk - 1)
             f = {"address": address, "fromBlock": hex(b), "toBlock": hex(e)}
             if topics:
                 f["topics"] = topics
             try:
-                out += self.rpc("eth_getLogs", [f], tries=2)
+                out += self.rpc("eth_getLogs", [f], tries=1)
                 b = e + 1
+                fails = 0
                 chunk = min(cap, chunk * 2)
-            except RpcError:
-                if chunk <= 100:
+            except RpcError as err:
+                if is_range_error(err):
+                    cap = chunk = chunk // 2
+                    if chunk < 50:
+                        raise
+                    continue
+                fails += 1
+                if fails >= 6:
                     raise
-                chunk //= 4
+                time.sleep(1.5 * fails)
+                if fails % 2 == 0 and chunk >= 100:
+                    chunk //= 2
         out.sort(key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16)))
         return out
 
@@ -340,7 +363,7 @@ def main():
             # Only the newest mints are inspected (the issuer's key and mint contract do not change), scanning
             # backwards so a long-lived token does not cost its whole history in eth_getLogs calls.
             mints, scanned = ch.recent_logs(token, [TOPIC_TRANSFER, ZERO_WORD], 5, ch.creation_block(token, head), head)
-            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, max(0, head - 2_000_000), head)
+            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, ch.creation_block(ref, head), head)
             senders = set()
             targets = set()
             for lg in mints[-5:]:
