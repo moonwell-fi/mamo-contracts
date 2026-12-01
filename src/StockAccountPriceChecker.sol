@@ -35,8 +35,8 @@ contract StockAccountPriceChecker is ISlippagePriceChecker {
     uint32 public immutable baselineWindow;
     /// @dev Largest gap between the TWAP window's mean tick and the baseline's before a quote is refused.
     uint24 public immutable maxTwapDeviationTicks;
-    /// @dev Smallest harmonic-mean in-range liquidity over window and baseline: an absolute anchor that a price held
-    ///      through both windows on a thin floor position cannot meet.
+    /// @dev Smallest harmonic-mean in-range liquidity over the TWAP window alone and over window plus baseline: an
+    ///      absolute anchor that a price held on a thin floor position cannot meet.
     uint128 public immutable minHarmonicLiquidity;
 
     error ZeroAddress();
@@ -244,8 +244,8 @@ contract StockAccountPriceChecker is ISlippagePriceChecker {
     }
 
     /// @dev Mean tick over `window` seconds, floored toward -inf. Refused when any second of it had no in-range
-    ///      liquidity (the oracle adds 2^128 to secondsPerLiquidity per such second) or when it strays more than
-    ///      `maxTwapDeviationTicks` from the mean of the `baselineWindow` seconds before it.
+    ///      liquidity (the oracle adds 2^128 to secondsPerLiquidity per such second), when it strays more than
+    ///      `maxTwapDeviationTicks` from the `baselineWindow` before it, or when either span's liquidity is below the floor.
     function _twapTick(ICLPool pool, uint32 window) internal view returns (int24 tick) {
         uint32 history = window + baselineWindow;
         uint32[] memory secondsAgos = new uint32[](3);
@@ -259,12 +259,14 @@ contract StockAccountPriceChecker is ISlippagePriceChecker {
             revert InsufficientObservations(address(pool), history);
         }
 
-        // The cumulative wraps at 2^160 by design, so the delta is taken modulo it
+        // The cumulative wraps at 2^160 by design, so the deltas are taken modulo it
+        uint160 windowPerLiquidity;
+        uint160 historyPerLiquidity;
         unchecked {
-            if (secondsPerLiquidity[2] - secondsPerLiquidity[1] >= 1 << 128) {
-                revert ZeroLiquidityInWindow(address(pool), window);
-            }
+            windowPerLiquidity = secondsPerLiquidity[2] - secondsPerLiquidity[1];
+            historyPerLiquidity = secondsPerLiquidity[2] - secondsPerLiquidity[0];
         }
+        if (windowPerLiquidity >= 1 << 128) revert ZeroLiquidityInWindow(address(pool), window);
 
         tick = _meanTick(cum[2] - cum[1], window);
         int24 baselineTick = _meanTick(cum[1] - cum[0], baselineWindow);
@@ -272,12 +274,17 @@ contract StockAccountPriceChecker is ISlippagePriceChecker {
             revert TwapDeviatesFromBaseline(address(pool), tick, baselineTick);
         }
 
-        uint160 perLiquidity;
-        unchecked {
-            perLiquidity = secondsPerLiquidity[2] - secondsPerLiquidity[0];
+        // A deep baseline lifts the history mean over a window up to history / window times thinner: both must pass
+        _requireLiquidity(pool, history, historyPerLiquidity);
+        _requireLiquidity(pool, window, windowPerLiquidity);
+    }
+
+    /// @dev Harmonic-mean in-range liquidity over `span` seconds is span * 2^128 / secondsPerLiquidity delta.
+    function _requireLiquidity(ICLPool pool, uint32 span, uint160 perLiquidity) internal view {
+        uint256 harmonicLiquidity = (uint256(span) << 128) / perLiquidity;
+        if (harmonicLiquidity < minHarmonicLiquidity) {
+            revert LiquidityBelowFloor(address(pool), harmonicLiquidity);
         }
-        uint256 harmonicLiquidity = (uint256(history) << 128) / perLiquidity;
-        if (harmonicLiquidity < minHarmonicLiquidity) revert LiquidityBelowFloor(address(pool), harmonicLiquidity);
     }
 
     function _meanTick(int56 delta, uint32 window) internal pure returns (int24 tick) {

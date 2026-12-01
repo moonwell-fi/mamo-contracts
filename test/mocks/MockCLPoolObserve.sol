@@ -21,9 +21,11 @@ contract MockCLPoolObserve {
     uint32 public maxObservableWindow;
     address public factory;
 
+    /// @dev secondsPerLiquidity starts one unit apart, a window at near-infinite liquidity, so the default quotes
     constructor(address token0_, address token1_) {
         token0 = token0_;
         token1 = token1_;
+        secondsPerLiquidityNow = 1;
     }
 
     /// @notice Sets the two cumulatives `observe([window, 0])` returns

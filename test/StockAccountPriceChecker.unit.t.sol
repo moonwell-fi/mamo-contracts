@@ -514,11 +514,12 @@ contract StockAccountPriceCheckerUnitTest is Test {
 
     uint256 internal constant HISTORY_X128 = uint256(WINDOW + BASELINE) << 128;
 
-    /// @dev Window and baseline both at `liquidity`, so their secondsPerLiquidity deltas are in proportion
+    /// @dev Window and baseline both at one liquidity, so their secondsPerLiquidity deltas are in proportion; the
+    ///      window's share is floored so it never reads thinner than the history it is part of
     function _setLiquidity(MockCLPoolObserve pool, uint256 perLiquidityTotal) internal {
         pool.setSecondsPerLiquidityAtHistory(0);
         pool.setSecondsPerLiquidity(
-            uint160(perLiquidityTotal * BASELINE / (WINDOW + BASELINE)), uint160(perLiquidityTotal)
+            uint160(perLiquidityTotal - perLiquidityTotal * WINDOW / (WINDOW + BASELINE)), uint160(perLiquidityTotal)
         );
     }
 
@@ -560,6 +561,87 @@ contract StockAccountPriceCheckerUnitTest is Test {
         stockPool.setSecondsPerLiquidityAtHistory(0);
         stockPool.setSecondsPerLiquidity(thinBaseline, thinBaseline + 1);
         uint256 harmonic = HISTORY_X128 / (uint256(thinBaseline) + 1);
+        assertLt(harmonic, MIN_L, "vacuous");
+        vm.expectRevert(
+            abi.encodeWithSelector(StockAccountPriceChecker.LiquidityBelowFloor.selector, address(stockPool), harmonic)
+        );
+        checker.getExpectedOut(1e8, address(stock), address(usdc));
+    }
+
+    // ==================== window liquidity floor ====================
+
+    uint256 internal constant WINDOW_X128 = uint256(WINDOW) << 128;
+    uint128 internal constant DEEP_L = 1e13;
+
+    /// @dev Baseline held at `baselineLiquidity`, then a window whose secondsPerLiquidity delta is `windowPerLiquidity`
+    function _setSpans(MockCLPoolObserve pool, uint128 baselineLiquidity, uint160 windowPerLiquidity)
+        internal
+        returns (uint256 historyHarmonic)
+    {
+        uint160 baseline = uint160((uint256(BASELINE) << 128) / baselineLiquidity);
+        pool.setSecondsPerLiquidityAtHistory(0);
+        pool.setSecondsPerLiquidity(baseline, baseline + windowPerLiquidity);
+        historyHarmonic = HISTORY_X128 / (uint256(baseline) + windowPerLiquidity);
+    }
+
+    /// @notice Window and baseline both well above the floor at a constant price quote exactly, in both directions.
+    function test_getExpectedOut_healthyWindowAndHistoryQuote() public {
+        _setSpans(stockPool, 1e12, uint160(WINDOW_X128 / 1e12));
+        _setSpans(altPool, 1e12, uint160(WINDOW_X128 / 1e12));
+        assertEq(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e8);
+        assertEq(checker.getExpectedOut(1e8, address(usdc), address(stock)), 1e8);
+        assertEq(checker.getExpectedOut(1e18, address(alt), address(usdc)), 1e18);
+        assertTrue(checker.checkPrice(1e8, address(stock), address(usdc), 1e8, 0));
+    }
+
+    /// @notice A deep baseline keeps the history mean above the floor; a window at half the floor is still refused.
+    function test_thinWindowUnderAHealthyHistory_revertsEveryEntryPoint() public {
+        uint160 thinWindow = uint160(WINDOW_X128 / (MIN_L / 2));
+        uint256 historyHarmonic = _setSpans(stockPool, DEEP_L, thinWindow);
+        assertGe(historyHarmonic, MIN_L, "vacuous: the history floor alone refuses");
+        uint256 windowHarmonic = WINDOW_X128 / thinWindow;
+        assertEq(windowHarmonic, MIN_L / 2);
+
+        bytes memory err = abi.encodeWithSelector(
+            StockAccountPriceChecker.LiquidityBelowFloor.selector, address(stockPool), windowHarmonic
+        );
+        vm.expectRevert(err);
+        checker.getExpectedOut(1e8, address(stock), address(usdc));
+        vm.expectRevert(err);
+        checker.getExpectedOut(1e6, address(usdc), address(stock));
+        vm.expectRevert(err);
+        checker.checkPrice(1e8, address(stock), address(usdc), 1, 100);
+        assertEq(checker.getExpectedOut(1e18, address(alt), address(usdc)), 1e18);
+    }
+
+    /// @notice A window at exactly the floor quotes; one more unit of secondsPerLiquidity is refused.
+    function test_getExpectedOut_windowLiquidityFloorIsInclusive() public {
+        uint160 atFloor = uint160(WINDOW_X128 / MIN_L);
+        _setSpans(stockPool, DEEP_L, atFloor);
+        assertEq(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e8);
+
+        uint256 historyHarmonic = _setSpans(stockPool, DEEP_L, atFloor + 1);
+        assertGe(historyHarmonic, MIN_L, "vacuous: the history floor alone refuses");
+        uint256 below = WINDOW_X128 / (atFloor + 1);
+        assertLt(below, MIN_L, "vacuous: still at the floor");
+        vm.expectRevert(
+            abi.encodeWithSelector(StockAccountPriceChecker.LiquidityBelowFloor.selector, address(stockPool), below)
+        );
+        checker.getExpectedOut(1e8, address(stock), address(usdc));
+    }
+
+    /// @notice The floor is applied over the registry's twapWindow: a delta at the floor for 600 s is refused at 180 s.
+    function test_getExpectedOut_windowLiquidityFloorUsesTheConfiguredWindow() public {
+        uint32 longWindow = 600;
+        uint160 delta = uint160((uint256(longWindow) << 128) / MIN_L);
+        uint256 historyHarmonic = _setSpans(stockPool, DEEP_L, delta);
+        assertGe(historyHarmonic, MIN_L, "vacuous: the 1,980 s history floor alone refuses");
+
+        registry.setTwapWindow(longWindow);
+        assertEq(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e8);
+
+        registry.setTwapWindow(WINDOW);
+        uint256 harmonic = WINDOW_X128 / delta;
         assertLt(harmonic, MIN_L, "vacuous");
         vm.expectRevert(
             abi.encodeWithSelector(StockAccountPriceChecker.LiquidityBelowFloor.selector, address(stockPool), harmonic)

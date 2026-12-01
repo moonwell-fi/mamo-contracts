@@ -221,6 +221,55 @@ runs it to whatever sqrt-price limit the caller sets.
 The practical rule: a pool is not usable as a reference the moment its buffer is big enough, only once
 it has carried trading for longer than the window.
 
+## Liquidity guards (MOO-1164)
+
+Every PoolTwap quote reads one `observe([twapWindow + 1800, twapWindow, 0])` and is refused when:
+
+| guard | error |
+| ----- | ----- |
+| any second of the window had zero in-range liquidity | `ZeroLiquidityInWindow` |
+| the window's mean tick is more than 2,000 ticks from the 1,800 s baseline before it | `TwapDeviatesFromBaseline` |
+| harmonic-mean in-range liquidity over window plus baseline is below `minHarmonicLiquidity` | `LiquidityBelowFloor` |
+| harmonic-mean in-range liquidity over the window alone is below `minHarmonicLiquidity` | `LiquidityBelowFloor` |
+
+Harmonic-mean liquidity over a span is `span * 2^128 / Δ secondsPerLiquidityCumulativeX128`. The two
+floor checks share one error (selector unchanged), the history check runs first, and both read the same
+observations, so the ring size stays `twapWindow + 1800 + 1` slots. The window check exists because the
+history mean weights the baseline 10:1: a deep baseline alone lets a window up to
+`(twapWindow + 1800) / twapWindow` (11x at 180 s) thinner than the floor through.
+
+**Threshold.** One floor, `1e11`, for both spans: a harmonic mean of in-range liquidity over time, not
+the size of any one position. Two other numbers bracket it:
+
+- Full-range floor positions, the depth a price held on them alone would read. `ticks(±887,270).liquidityGross`
+  (tick spacing 10) at block 64,405,000: largest ANTc 9,258,695,820 (9.26e9), next MSTRc 4.42e9, smallest
+  MUc 2,215,419. The floor is 10.8x above ANTc's.
+- Genuine trading: the lowest 180 s harmonic mean observed was PLTRc's 6.52e10, below the floor (the
+  liveness cost below); the lowest 1,980 s one was 1.25e11, above it.
+
+Measured on Base:
+
+- Exhaustive: in-range liquidity replayed from every Swap/Mint/Burn log of all 17 listed pools for the
+  7 days from block 61,679,849 to 64,703,849, then the minimum over every 180 s and 1,980 s window ending
+  at each second (604,620 and 602,820 window ends per pool). The replay matched `liquidity()` at 8 random blocks per pool
+  (136/136), and the two below-floor minima were re-read with `observe` at their blocks.
+- History (1,980 s): never below the floor; lowest PLTRc 1.25e11, AMDc 1.36e11, ORCLc 2.03e11.
+- Window (180 s): below the floor on two pools only, PLTRc for 296 s (low 6.52e10 at block 61,715,164,
+  2026-11-24 15:16 UTC) and AMDc for 508 s (low 8.30e10 at 62,135,374, 2026-11-25 14:37 UTC), both at
+  the US market open while the history stayed above 1.6e11. No pool went below 5e10. Next lowest:
+  ORCLc 1.03e11, NFLXc 1.33e11; the other 13 stayed above 2.7e11.
+- ANTc an hour after launch (block 59,591,200, before it was listed) held 8.40e10 over 180 s and 6.49e11
+  over 1,980 s: the window check refuses it, the history check alone did not.
+
+**Legitimate quotes.** At 1e11 the window check would have refused 804 seconds of genuine PLTRc and
+AMDc quotes in those 7 days (0.05% and 0.08% of each pool's time). For an account holding the token a
+refused quote is a partial valuation, the state a sequencer outage puts every account in: its orders are
+refused, the fee waits, `withdraw` pays from idle cash, and in-kind exits keep working. It clears by
+itself once 180 s of deeper liquidity has passed. `setPriceChecker` (proposal 023 itself) and
+`setTwapWindow` probe every non-halted token through the checker, and `listToken` or un-halting probes
+the one token, so each reverts while a probed pool is below the floor; a batch that lands in one of
+these dips is executed again a few minutes later.
+
 ## Market-closed caveat
 
 **This section is an assumption, not a measurement** — nothing in the suite measures arbitrageur
