@@ -267,7 +267,9 @@ AMDc quotes in those 7 days (0.05% and 0.08% of each pool's time). Exposure is p
 other tokens keep quoting, and only accounts holding a balance of the refused token see a partial
 valuation (`StockAccountStrategy._valuation` leaves it out of `nav`). On such an account:
 
-- Every order is refused with `ValuationIncomplete`, whichever tokens it trades.
+- Orders are refused. For an otherwise valid order on a priceable pair, the account-wide check returns
+  `ValuationIncomplete`; on a pair that includes the affected token, the quote can revert
+  `LiquidityBelowFloor` earlier.
 - The fee waits: `_payFees` returns without charging.
 - `withdraw` pays from idle cash first. For any shortfall it sells the account's other priceable,
   non-halted holdings pro rata, within the owner's per-token caps. The refused token is left unsold,
