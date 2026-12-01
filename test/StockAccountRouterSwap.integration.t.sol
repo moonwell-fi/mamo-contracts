@@ -54,7 +54,7 @@ contract StockAccountRouterSwapIntegrationTest is Test {
     /// @dev The TWAP window may stray at most 2,000 ticks (~22%) from the 30 minutes before it; the largest genuine 14-day move was 1,371
     uint32 internal constant BASELINE_WINDOW = 1800;
     uint24 internal constant MAX_TWAP_DEVIATION_TICKS = 2000;
-    /// @dev Below every listed pool's 14-day low (1.37e11) and above every full-range floor (at most 4.4e9)
+    /// @dev Below every listed pool's 14-day low (1.37e11), above every full-range floor (largest ANTc's, 9.26e9)
     uint128 internal constant MIN_HARMONIC_LIQUIDITY = 1e11;
     address internal constant COWSWAP_SETTLEMENT = 0x9008D19f58AAbD9eD0D60971565AA8510560ab41;
 
