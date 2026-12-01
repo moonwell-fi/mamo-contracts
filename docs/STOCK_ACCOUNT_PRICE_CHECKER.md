@@ -8,8 +8,8 @@ through USDC, so a token-to-token quote is two of those legs.
 
 PoolTwap quotes are gated on the Base sequencer uptime feed: while the sequencer is down, and for one
 hour (`sequencerGracePeriod`, 3600) after it comes back, every PoolTwap quote reverts. During that time
-orders are refused, `withdraw` pays only from idle cash, `withdrawAll` pays out the cash and leaves the
-stocks in the account, `withdrawToken` and `withdrawAllInKind` work as usual, and every listing,
+orders are refused, `withdraw` pays from idle cash and can sell only holdings that still price (no
+PoolTwap stock does), `withdrawAll` pays out the cash and leaves the PoolTwap stocks in the account, `withdrawToken` and `withdrawAllInKind` work as usual, and every listing,
 `setPriceChecker` and `setTwapWindow` probe fails until the grace period ends. An account holding a
 PoolTwap stock that is not Halted defers its fee for that time: no payment, the clock does not move,
 and the whole period settles once everything prices again (an owner who empties the account in kind
@@ -234,7 +234,8 @@ Every PoolTwap quote reads one `observe([twapWindow + 1800, twapWindow, 0])` and
 
 Harmonic-mean liquidity over a span is `span * 2^128 / Δ secondsPerLiquidityCumulativeX128`. The two
 floor checks share one error (selector unchanged), the history check runs first, and both read the same
-observations, so the ring size stays `twapWindow + 1800 + 1` slots. The window check exists because the
+observations, so the ring size stays `twapWindow + 1800 + 1` slots (1,981 at the current 180 s window,
+what pool readiness requires today). The window check exists because the
 history mean weights the baseline 10:1: a deep baseline alone lets a window up to
 `(twapWindow + 1800) / twapWindow` (11x at 180 s) thinner than the floor through.
 
@@ -262,10 +263,21 @@ Measured on Base:
   over 1,980 s: the window check refuses it, the history check alone did not.
 
 **Legitimate quotes.** At 1e11 the window check would have refused 804 seconds of genuine PLTRc and
-AMDc quotes in those 7 days (0.05% and 0.08% of each pool's time). For an account holding the token a
-refused quote is a partial valuation, the state a sequencer outage puts every account in: its orders are
-refused, the fee waits, `withdraw` pays from idle cash, and in-kind exits keep working. It clears by
-itself once 180 s of deeper liquidity has passed. `setPriceChecker` (proposal 023 itself) and
+AMDc quotes in those 7 days (0.05% and 0.08% of each pool's time). Exposure is per affected asset:
+other tokens keep quoting, and only accounts holding a balance of the refused token see a partial
+valuation (`StockAccountStrategy._valuation` leaves it out of `nav`). On such an account:
+
+- Every order is refused with `ValuationIncomplete`, whichever tokens it trades.
+- The fee waits: `_payFees` returns without charging.
+- `withdraw` pays from idle cash first. For any shortfall it sells the account's other priceable,
+  non-halted holdings pro rata, within the owner's per-token caps. The refused token is left unsold,
+  and the call reverts with `InsufficientBalance` if those holdings cannot cover the shortfall.
+- `withdrawAll` sells only the priceable holdings, so the refused token stays in the account.
+- In-kind exits (`withdrawToken`, `withdrawAllInKind`) keep working.
+
+A healthy 180 s window clears only the window check. A thin stretch keeps weighing on the window plus
+baseline mean until it has left that span, so the history check can keep refusing for up to 1,980 s
+(`twapWindow + 1800`) at the current settings. `setPriceChecker` (proposal 023 itself) and
 `setTwapWindow` probe every non-halted token through the checker, and `listToken` or un-halting probes
 the one token, so each reverts while a probed pool is below the floor; a batch that lands in one of
 these dips is executed again a few minutes later.
