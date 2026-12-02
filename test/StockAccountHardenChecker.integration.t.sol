@@ -73,7 +73,20 @@ contract StockAccountHardenCheckerTest is Test {
         proposal = new HardenStockPriceChecker();
         proposal.setPrimaryForkId(vm.activeFork());
         proposal.setAddresses(addresses);
-        proposal.deploy();
+        // Construct the candidate on the local fork without entering a broadcast context.
+        StockAccountPriceChecker old = StockAccountPriceChecker(addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER"));
+        StockAccountPriceChecker candidate = new StockAccountPriceChecker(
+            old.registry(),
+            old.quoteAsset(),
+            old.existingChecker(),
+            old.sequencerUptimeFeed(),
+            old.sequencerGracePeriod(),
+            proposal.BASELINE_WINDOW(),
+            proposal.MAX_TWAP_DEVIATION_TICKS(),
+            proposal.MIN_HARMONIC_LIQUIDITY()
+        );
+        addresses.changeAddress("STOCK_ACCOUNT_PRICE_CHECKER", address(candidate), true);
+        addresses.addAddress("STOCK_ACCOUNT_PRICE_CHECKER_PRE_023", address(old), true);
         // Rehearsal prerequisite only: grow local fork rings; never broadcast live pool changes.
         address[] memory listed = registry.allTokens();
         uint16 required = uint16(uint256(registry.twapWindow()) + proposal.BASELINE_WINDOW() + 1);

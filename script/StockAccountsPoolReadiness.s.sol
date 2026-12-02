@@ -6,11 +6,11 @@ import {StockAccountPriceChecker} from "@contracts/StockAccountPriceChecker.sol"
 
 import {StockAccountsConfig} from "./StockAccountsConfig.sol";
 
+import {PinnedNativeStockDecimals} from "./PinnedNativeStockDecimals.sol";
 import {Script} from "@forge-std/Script.sol";
 import {console} from "@forge-std/console.sol";
 import {Addresses} from "@fps/addresses/Addresses.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
-import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
 import {ICLPool} from "@interfaces/ICLPool.sol";
@@ -231,19 +231,7 @@ contract StockPoolProbe is Script {
         for (uint256 i; i < pair.length; i++) {
             bytes memory code = pair[i].code;
             if (code.length != 1 || code[0] != 0xef) continue;
-            bytes memory tag = bytes(Strings.toHexString(block.number));
-            // JSON-RPC quantities must not contain a leading zero nibble.
-            if (tag.length > 3 && tag[2] == "0") {
-                for (uint256 j = 2; j + 1 < tag.length; j++) {
-                    tag[j] = tag[j + 1];
-                }
-                assembly ("memory-safe") { mstore(tag, sub(mload(tag), 1)) }
-            }
-            bytes memory result = vm.rpc(
-                "eth_call",
-                string.concat('[{"to":"', vm.toString(pair[i]), '","data":"0x313ce567"},"', string(tag), '"]')
-            );
-            uint8 decimals = abi.decode(result, (uint8));
+            uint8 decimals = PinnedNativeStockDecimals.read(pair[i]);
             vm.mockCall(pair[i], abi.encodeCall(IERC20Metadata.decimals, ()), abi.encode(decimals));
         }
 

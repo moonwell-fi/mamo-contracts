@@ -10,6 +10,8 @@ import {MultisigProposal} from "@fps/src/proposals/MultisigProposal.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 
+import {PinnedNativeStockDecimals} from "@script/PinnedNativeStockDecimals.sol";
+
 import {StockPoolReadiness} from "@script/StockPoolReadiness.sol";
 
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
@@ -98,6 +100,21 @@ contract HardenStockPriceChecker is MultisigProposal {
         assertEq(address(stockRegistry.priceChecker()), address(_oldChecker()), "Registry should use the live checker");
 
         address[] memory tokens = stockRegistry.allTokens();
+        // Validate every eligible native stock before replacing any token code with an 8-decimal stand-in.
+        for (uint256 i; i < tokens.length; i++) {
+            IStockAccountRegistry.TokenConfig memory cfg = stockRegistry.tokenConfig(tokens[i]);
+            if (
+                cfg.status == IStockAccountRegistry.TokenStatus.None
+                    || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+                    || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap
+            ) continue;
+            bytes memory code = tokens[i].code;
+            if (code.length != 1 || code[0] != 0xEF) continue;
+            uint8 decimals = _nativeStockDecimals(tokens[i]);
+            if (decimals != STOCK_DECIMALS) {
+                revert StockPoolReadiness.UnsupportedDecimals(tokens[i], decimals, STOCK_DECIMALS);
+            }
+        }
         for (uint256 i = 0; i < tokens.length; i++) {
             bytes memory code = tokens[i].code;
             if (code.length != 1 || code[0] != 0xEF) continue;
@@ -107,6 +124,10 @@ contract HardenStockPriceChecker is MultisigProposal {
         _requirePoolReadiness();
         _parametersBefore = _parameters();
         _snapshotted = true;
+    }
+
+    function _nativeStockDecimals(address token) internal virtual returns (uint8) {
+        return PinnedNativeStockDecimals.read(token);
     }
 
     function build() public override buildModifier(addresses.getAddress("MAMO_MULTISIG")) {
@@ -157,13 +178,16 @@ contract HardenStockPriceChecker is MultisigProposal {
         uint256 history = uint256(r.twapWindow()) + BASELINE_WINDOW;
         for (uint256 i; i < tokens.length; i++) {
             IStockAccountRegistry.TokenConfig memory cfg = r.tokenConfig(tokens[i]);
-            if (cfg.status == IStockAccountRegistry.TokenStatus.None
-                || cfg.status == IStockAccountRegistry.TokenStatus.Halted
-                || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap) continue;
+            if (
+                cfg.status == IStockAccountRegistry.TokenStatus.None
+                    || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+                    || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap
+            ) continue;
             StockPoolReadiness.requireRing(cfg.pool, history);
             StockPoolReadiness.requireDecimals(tokens[i], r.asset());
-            StockPoolReadiness.probe(cfg.pool, r.twapWindow(), BASELINE_WINDOW,
-                MAX_TWAP_DEVIATION_TICKS, MIN_HARMONIC_LIQUIDITY);
+            StockPoolReadiness.probe(
+                cfg.pool, r.twapWindow(), BASELINE_WINDOW, MAX_TWAP_DEVIATION_TICKS, MIN_HARMONIC_LIQUIDITY
+            );
         }
     }
 

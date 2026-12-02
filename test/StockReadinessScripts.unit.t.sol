@@ -28,6 +28,23 @@ contract ReadinessScriptHarness is StockAccountsPoolReadiness {
 }
 
 contract ProposalReadinessHarness is HardenStockPriceChecker {
+    address internal firstNative;
+    address internal incompatibleNative;
+    uint256 internal expectedBlock;
+
+    function stubNativeDecimals(address first, address incompatible, uint256 pin) external {
+        firstNative = first;
+        incompatibleNative = incompatible;
+        expectedBlock = pin;
+    }
+
+    function _nativeStockDecimals(address token) internal override returns (uint8) {
+        assertEq(block.number, expectedBlock, "read at the rehearsal pin");
+        assertEq(firstNative.code, hex"ef", "no stand-in before all metadata is checked");
+        assertEq(token.code, hex"ef", "read before replacement");
+        return token == incompatibleNative ? 18 : 8;
+    }
+
     function checkPools() external view {
         _requirePoolReadiness();
     }
@@ -99,6 +116,46 @@ contract StockReadinessScriptsUnitTest is Test {
         _config(IStockAccountRegistry.TokenStatus.Active, IStockAccountRegistry.PriceSource.Chainlink);
         assertEq(script.targets().length, 0);
         proposal.checkPools();
+    }
+
+    function _incompatibleNativeDecimals(IStockAccountRegistry.TokenStatus status) internal {
+        address second = address(0xB202);
+        vm.etch(stock, hex"ef");
+        vm.etch(second, hex"ef");
+        _config(IStockAccountRegistry.TokenStatus.Active, IStockAccountRegistry.PriceSource.PoolTwap);
+        registry.setTokenConfig(
+            second,
+            IStockAccountRegistry.TokenConfig(status, IStockAccountRegistry.PriceSource.PoolTwap, POOL, address(0))
+        );
+        vm.mockCall(address(registry), abi.encodeWithSignature("DEFAULT_ADMIN_ROLE()"), abi.encode(bytes32(0)));
+        vm.mockCall(
+            address(registry),
+            abi.encodeWithSignature("hasRole(bytes32,address)", bytes32(0), address(this)),
+            abi.encode(true)
+        );
+        vm.mockCall(BOOK, abi.encodeWithSignature("getAddress(string)", "MAMO_MULTISIG"), abi.encode(address(this)));
+        vm.mockCall(
+            BOOK,
+            abi.encodeWithSignature("getAddress(string)", "STOCK_ACCOUNT_PRICE_CHECKER_PRE_023"),
+            abi.encode(CHECKER)
+        );
+        vm.roll(61_320_000);
+        proposal.stubNativeDecimals(stock, second, block.number);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(StockPoolReadiness.UnsupportedDecimals.selector, second, uint8(18), uint8(8))
+        );
+        proposal.preBuildMock();
+        assertEq(stock.code, hex"ef");
+        assertEq(second.code, hex"ef");
+    }
+
+    function test_preBuildRejectsIncompatibleActiveNativeDecimals() public {
+        _incompatibleNativeDecimals(IStockAccountRegistry.TokenStatus.Active);
+    }
+
+    function test_preBuildRejectsIncompatibleSellOnlyNativeDecimals() public {
+        _incompatibleNativeDecimals(IStockAccountRegistry.TokenStatus.SellOnly);
     }
 
     function test_proposalReportsPoolSpecificShortRing() public {

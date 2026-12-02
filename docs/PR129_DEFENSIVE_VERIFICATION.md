@@ -1,5 +1,49 @@
 # PR 129 defensive follow-up verification
 
+## Native decimals follow-up — 2026-12-02
+
+Starting commit: `2221c44cc4ce33c990c33b7f891d26a39dfbc1f6`, existing PR #129.
+Proposal 023 now checks every eligible native PoolTwap stock's actual decimals before replacing
+any native token code. Active and SellOnly stocks are included; existing None/Halted/non-PoolTwap
+exclusions remain. The pinned `eth_call` implementation was extracted from `StockPoolProbe` into
+`PinnedNativeStockDecimals` and is shared by the readiness script and proposal. Failed RPC or
+malformed metadata fails closed. Existing readiness and pricing guards are unchanged.
+
+Test bodies, setup, and reachable proposal helpers were inspected before execution. Only the
+following normal readiness suites and the exact 023 rehearsal ran. No manipulation studies,
+exploit/vulnerability reproductions, broadcasts, live deployments, or on-chain actions ran.
+The rehearsal constructs its checker directly on the local fork, without broadcast cheatcodes;
+ring growth and Safe simulation remain local fork operations.
+
+```bash
+forge test --offline --match-contract '^(StockPoolReadinessUnitTest|StockReadinessScriptsUnitTest)$' -j 2 -vv
+# 13 passed, 0 failed, 0 skipped.
+
+forge test --offline --match-contract '^StockAccountHardenCheckerTest$' --match-test '^test_hardenStockPriceChecker\(\)$' -j 2 -vv
+# 1 passed, 0 failed, 0 skipped; Base block 61,320,000.
+
+forge fmt --check script/PinnedNativeStockDecimals.sol script/StockAccountsPoolReadiness.s.sol multisig/mamo-multisig/023_HardenStockPriceChecker.sol test/StockReadinessScripts.unit.t.sol test/StockAccountHardenChecker.integration.t.sol
+git diff --check
+# Both passed.
+```
+
+The fork command received only `BASE_RPC_URL` from the existing checkout's `.env` through a Python
+subprocess environment; credentials were not printed or copied into the worktree. Initial exact-name
+selectors without `()` found no tests; corrected signature selector first failed setup because
+`BASE_RPC_URL` was absent, then passed with the configured endpoint. Those attempts are not counted
+as successful verification. Forge reported the existing unknown `exclude_lints` setting and FPS's
+deprecated snapshot/revert cheatcodes; compilation also noted the test reader override could be `view`.
+
+The two new defensive regressions supply incompatible 18-decimal metadata for an Active or SellOnly
+native stock, expect the token-specific `UnsupportedDecimals(..., 18, 8)` error, and assert both native
+bytecodes remain intact. The reader asserts that even an earlier compatible native stock has not yet
+been replaced. These synthetic cases test preflight ordering and rejection; the successful pinned
+rehearsal exercises the real shared RPC reader, both-direction quotes, and registry invariants.
+
+Follow-up total: **14 passed**. Earlier broad results below are historical and were not rerun here.
+
+## Previous verification at 2221c44
+
 Reviewed base: `0cd835a323a64a98ce42432d0991d7dee99895de`, Luke review `6121059731`.
 Both deliberate liquidity guards and the corrected ANTc floor remain unchanged. No per-pool registry
 floor was added. No live transactions, deployments, risk-parameter changes, merge, or external
