@@ -1,5 +1,51 @@
 # PR 129 defensive follow-up verification
 
+## Review round 2 — 2026-12-02
+
+Starting head: `3a3f548d3bcea1488e8f08f572c2d5b9aacc0f31`, confirmed against open PR 129.
+Scope: Python monitor/recheck, local regression fixtures, runbook and this report only.
+
+- Monitor preserves affirmative probe reverts as `PoolProbeReverted`; transport, missing data and
+  local decode errors remain `PoolProbeUnavailable`. Any unavailable probe or quote takes precedence
+  as INCOMPLETE/2. Local quote decode failures now preserve evidence and continue the other direction.
+- Chainlink `--recheck` rejects every explicit `--pool`, including a mismatched pool, with exit 1.
+  Default succeeds with exit 0; supported registry/feed/token checks and both native-decimal quote
+  directions remain, without router/factory or TWAP gates.
+- Runbook prelisting guidance and nearby proposal 019 duplicate now scope readiness, required growth
+  and recheck to candidate `POOLS`, only for PoolTwap. Live checks and candidate simulation are distinct.
+
+Ordinary synthetic observations run through real monitor main, settings, inspect, Chain and Rpc;
+HTTP responses and offline calldata encoding are faked. Both quote directions are checked. Cases
+cover code-3 and message-based observe reverts, healthy observations, timeouts, missing/null responses,
+upstream errors, malformed ABI and mixed probe/quote outcomes in either direction. Actual fixture output:
+
+```text
+observe revert: exit 1, status ALERT,
+  errors [PoolProbeReverted, InsufficientObservations, InsufficientObservations]
+observe timeout: exit 2, status INCOMPLETE, probeError RpcError,
+  errors [PoolProbeUnavailable, InsufficientObservations, InsufficientObservations]
+```
+
+Verification:
+
+```bash
+python3 -m unittest discover -s script/stock-accounts -p 'test_*.py' -v
+# Ran 26 tests in 0.046s — OK (subcases included; not counted as separate tests).
+python3 -m py_compile script/stock-accounts/*.py
+# Exit 0.
+forge fmt --check
+forge fmt
+# Both exit 0; existing unknown exclude_lints warning. No Solidity changes.
+git diff --check
+# Exit 0. Reviewed complete code/test/doc diff and nearby readiness instructions.
+```
+
+Initial regression run: 26 tests, one failed because first-direction quote decode failure skipped the
+second quote. Per-quote exception handling fixed it; final full run above passed. No Solidity tests,
+exploit/manipulation tests, real on-chain calls, broadcasts, deploys, merges, PR body edits or external
+posts ran this round. Previous evidence below is historical, not rerun. Push uses the existing PR
+branch with ordinary fast-forward semantics after checking remote head.
+
 ## Review round 1 — 2026-12-02
 
 Starting head: `10077936366052d772c4669b682beac48f4da8ca`, existing PR #129,

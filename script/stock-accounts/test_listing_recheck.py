@@ -35,16 +35,20 @@ class RecheckChain:
 
 class RecheckTests(unittest.TestCase):
     def test_normal_entry_point_chainlink_without_pool_or_listing_dependencies(self):
-        for failure in (None, listing.RpcError({'code': 3, 'message': 'execution reverted'})):
+        for failure, pool in ((None, []),
+                              (listing.RpcError({'code': 3, 'message': 'execution reverted'}), []),
+                              (None, ['--pool', '0x' + '9' * 40])):
             chain = RecheckChain(failure)
-            with patch.object(listing.sys, 'argv', ['listing', 'token', '--recheck', '--to-block', '123']), \
+            with patch.object(listing.sys, 'argv', ['listing', 'token', '--recheck', '--to-block', '123'] + pool), \
                  patch.dict(listing.os.environ, {'BASE_RPC_URL': 'fixture'}), \
                  patch('builtins.open', mock_open(read_data='[{"name":"STOCK_ACCOUNT_REGISTRY","addr":"registry"}]')), \
                  patch.object(listing, 'Chain', return_value=chain), \
                  patch.object(listing, 'cast', side_effect=lambda _, token: token), \
-                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+                 contextlib.redirect_stdout(output := io.StringIO()), self.assertRaises(SystemExit) as result:
                 listing.main()
-            self.assertEqual(result.exception.code, 1 if failure else 0)
+            self.assertEqual(result.exception.code, 1 if failure or pool else 0)
+            if pool:
+                self.assertIn('--pool is not supported for Chainlink recheck', output.getvalue())
             self.assertEqual(chain.quotes, [(10**18, 'token', 'asset'), (10**6, 'asset', 'token')])
 
     def test_rpc_preserves_revert_and_transport(self):

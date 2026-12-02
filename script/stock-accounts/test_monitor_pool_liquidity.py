@@ -103,4 +103,97 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.run_snapshot(chain=Chain(source=1))[0], 2)  # no eligible pools
 
 
+class RealInspectMonitorTests(unittest.TestCase):
+    # Only HTTP and offline ABI encoding are faked; main, Rpc, Chain, settings and
+    # inspect all run normally against ordinary pool observations.
+    def snapshot(self, observe=None, quotes=None):
+        quote_calls = []
+        q = 1 << 128
+        observe_ok = abi(64, 192, 3, 0, 0, 0, 3, 0,
+                         1800 * q // 10**12, 1980 * q // 10**12)
+        values = {'priceChecker()': abi(1), 'asset()': abi(2),
+                  'twapWindow()': abi(180), 'baselineWindow()': abi(1800),
+                  'minHarmonicLiquidity()': abi(10**11), 'maxTwapDeviationTicks()': abi(2000),
+                  'allTokens()': abi(32, 1, 123), 'tokenConfig(address)': abi(1, 0, 456, 0),
+                  'slot0()': abi(1, 0, 0, 1981, 1981, 0, 1)}
+        quote_values = quotes or [abi(100), abi(100)]
+
+        def opened(request, **_):
+            body = json.loads(request.data)
+            self.assertEqual(body['method'], 'eth_call')
+            tx, block = body['params']
+            self.assertEqual(block, '0x7b')
+            sig, args = json.loads(tx['data'])
+            if sig == 'observe(uint32[])':
+                self.assertEqual(args, ['[1980,180,0]'])
+                response = observe_ok if observe is None else observe
+            elif sig.startswith('getExpectedOut'):
+                direction = 0 if args[1] == monitor.listing.addr_word(123) else 1
+                quote_calls.append(direction)
+                response = quote_values[direction]
+            elif sig == 'decimals()':
+                response = abi(6 if tx['to'] == monitor.listing.addr_word(2) else 8)
+            else:
+                response = values[sig]
+            if isinstance(response, Exception):
+                raise response
+            envelope = response if isinstance(response, dict) else {'result': response}
+            return io.StringIO(json.dumps(envelope))
+
+        output = io.StringIO()
+        with patch.object(monitor.sys, 'argv', ['monitor', '--to-block', '123']), \
+             patch.dict(monitor.os.environ, {'BASE_RPC_URL': 'https://fixture.invalid'}), \
+             patch('builtins.open', mock_open(read_data='[{"name":"STOCK_ACCOUNT_REGISTRY","addr":"registry"}]')), \
+             patch.object(monitor.listing.urllib.request, 'urlopen', side_effect=opened), \
+             patch.object(monitor.listing.time, 'sleep'), \
+             patch.object(monitor.listing, 'calldata', side_effect=lambda sig, *args: json.dumps([sig, args])), \
+             patch.object(monitor.listing, 'cast', side_effect=lambda _, sig: {
+                 'LiquidityBelowFloor': '0x11111111', 'ZeroLiquidityInWindow': '0x22222222',
+                 'TwapDeviatesFromBaseline': '0x33333333', 'InsufficientObservations': '0x44444444'
+             }[sig.split('(')[0]]), \
+             contextlib.redirect_stdout(output):
+            code = monitor.main()
+        self.assertEqual(set(quote_calls), {0, 1})
+        return code, json.loads(output.getvalue())
+
+    def test_real_inspect_healthy(self):
+        code, row = self.snapshot()
+        self.assertEqual((code, row['status']), (0, 'OK'))
+        self.assertEqual(row['cardinalityNext'], 1981)
+
+    def test_observe_revert_and_insufficient_observations_alert(self):
+        for error in ({'code': 3, 'message': 'execution reverted'},
+                      {'code': -32000, 'message': 'execution reverted: OLD'}):
+            with self.subTest(error=error):
+                code, row = self.snapshot({'error': error}, [self.quote_revert()] * 2)
+                self.assertEqual((code, row['status']), (1, 'ALERT'))
+                self.assertIn('PoolProbeReverted', row['errors'])
+                self.assertEqual(row['errors'].count('InsufficientObservations'), 2)
+                self.assertNotIn('probeError', row)
+
+    @staticmethod
+    def quote_revert():
+        return {'error': {'code': 3, 'data': '0x44444444'}}
+
+    def test_unavailable_observe_even_with_checker_reverts_is_incomplete(self):
+        failures = [TimeoutError('timeout'), {}, {'result': None},
+                    {'error': {'code': -32000, 'message': 'upstream unavailable'}},
+                    '0x', '0x12', '0x' + 'z' * 64]
+        for failure in failures:
+            with self.subTest(failure=str(failure)):
+                code, row = self.snapshot(failure, [self.quote_revert()] * 2)
+                self.assertEqual((code, row['status']), (2, 'INCOMPLETE'))
+                self.assertIn('PoolProbeUnavailable', row['errors'])
+                self.assertEqual(row['errors'].count('InsufficientObservations'), 2)
+
+    def test_observe_revert_with_either_missing_quote_is_incomplete(self):
+        for direction in (0, 1):
+            for failure in (TimeoutError('timeout'), {}, {'result': None}, '0x'):
+                with self.subTest(direction=direction, failure=str(failure)):
+                    quotes = [self.quote_revert()] * 2
+                    quotes[direction] = failure
+                    code, row = self.snapshot(self.quote_revert(), quotes)
+                    self.assertEqual((code, row['status']), (2, 'INCOMPLETE'))
+
+
 if __name__ == '__main__': unittest.main()

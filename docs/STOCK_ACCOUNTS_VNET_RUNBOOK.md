@@ -267,8 +267,12 @@ TWAP moves and the legs round up. Anyone sending the account 1 USDC or more of a
 `tokens` also makes that withdrawal revert; the owner previews again, or exits through `withdrawAll`
 or `withdrawAllInKind`. See `docs/STOCK_ACCOUNT_PRICE_CHECKER.md`.
 
-Before signing, run `make stock-pool-readiness`, and if it names any pool as short, run
-`make stock-pool-grow` and then the check again (see [Pool readiness](#pool-readiness)). The
+Before signing, check each proposed `PoolTwap` listing with
+`POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness`.
+If capacity is short, separately authorize `make stock-pool-grow` with the same candidate `POOLS`,
+then recheck with that override. Unscoped commands select live registry pools, not necessarily the
+proposed listings. Candidate metrics require both-direction quotes under the proposed configuration
+in a local listing simulation before certification (see [Pool readiness](#pool-readiness)). The
 fork rehearsal is `test/StockAccountRedeploy.integration.t.sol` (`make stock-accounts-redeploy`):
 019 hook by hook, a v2 account lifecycle, and a v1 account exiting after the pause.
 
@@ -379,10 +383,15 @@ entries by exact address and counting the pool-priced ones.
 factory. The registry probes every listing and every raise back to `Active` through it, so a token
 the checker cannot quote at all — no pool against `asset`, or a pool whose history is shorter than
 `twapWindow` — is refused. The probe only checks for a non-zero quote, in both directions; it does
-not check the pool's liquidity or observation history, so `make stock-pool-readiness` (and
-`make stock-pool-grow` for any pool it reports as short) is a mandatory step before every listing (see
-below). Lowering a token to `SellOnly` or `Halted` never
-probes. Never list `asset` itself; the registry refuses it with `AssetNotListable`.
+not independently certify pool capacity or history. Before each `PoolTwap` listing, run
+`POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness`.
+Any required, separately authorized `make stock-pool-grow` and subsequent readiness recheck must
+keep that same candidate `POOLS` override. Unscoped readiness checks cover live eligible pools;
+they do not certify an unlisted or replacement candidate. Confirm candidate pool/source and both
+quote directions in a local listing or rotation simulation (see [Pool readiness](#pool-readiness)).
+These TWAP readiness/growth requirements do not apply to `Chainlink` listings; their feed and quote
+checks still apply. Lowering a token to `SellOnly` or `Halted` never probes. Never list `asset` itself;
+the registry refuses it with `AssetNotListable`.
 
 The registry puts floors under the caps: `maxWithdrawSlippageBps` at least 50, `maxBackendSlippageBps`
 at least 10 and `maxDeviationBps` at least 100, and the `twapWindow` must sit between 60 and 3600

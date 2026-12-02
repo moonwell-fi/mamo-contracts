@@ -52,6 +52,12 @@ def main():
             row["pool"] = pool
             try:
                 row.update(inspect(ch, token, asset, pool, params))
+            except listing.RpcError as exc:
+                if exc.is_revert:
+                    row.update(errors=["PoolProbeReverted"], nearFloor=False)
+                else:
+                    row.update(errors=["PoolProbeUnavailable"], nearFloor=False, probeError=type(exc).__name__)
+                    exit_code = 2
             except Exception as exc:
                 row.update(errors=["PoolProbeUnavailable"], nearFloor=False, probeError=type(exc).__name__)
                 exit_code = 2
@@ -67,6 +73,9 @@ def main():
                     encoded = str(exc.data).lower()
                     names = [name for selector, name in errors.items() if selector.lower() in encoded]
                     row["errors"].extend(names or ["CheckerRevertedUnknown"])
+                except Exception as exc:
+                    row["quoteError"] = type(exc).__name__
+                    exit_code = 2
             row["status"] = ("INCOMPLETE" if "probeError" in row or "quoteError" in row else
                              "ALERT" if row["errors"] or row["nearFloor"] else "OK")
             if row["status"] == "ALERT":

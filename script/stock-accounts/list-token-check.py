@@ -286,6 +286,7 @@ def main():
     recheck_cfg = words(ch.call(registry, "tokenConfig(address)", token)) if args.recheck else None
     if args.recheck and recheck_cfg[1] == 1:
         # Chainlink routes need neither a pool nor hardened PoolTwap settings.
+        rep.check(args.pool is None, "--pool is not supported for Chainlink recheck")
         rep.check(recheck_cfg[0] in (1, 2), "token is active or sell-only")
         rep.check(ch.u(registry, "paused()") == 0, "registry not paused")
         rep.check(token.lower() != asset.lower(), "token is not the asset")
