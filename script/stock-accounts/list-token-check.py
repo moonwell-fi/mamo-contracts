@@ -20,6 +20,8 @@ import sys
 import time
 import urllib.request
 
+from pool_health import listing_check
+
 MIN_TICK, MAX_TICK = -887272, 887272
 TOPIC_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
 TOPIC_MINT = "0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde"
@@ -349,7 +351,7 @@ def main():
     if args.recheck and cfg_pool and cfg_pool != ZERO:
         # The checker prices from tokenConfig.pool; a recheck has to look at that pool, not the factory's first.
         if pool and pool.lower() != cfg_pool.lower():
-            rep.warn("--pool differs from the registry's pool", "%s configured, checking %s as asked" % (cfg_pool, pool))
+            rep.fail("--pool differs from the registry's pool", "%s configured, checking %s as asked" % (cfg_pool, pool))
         else:
             pool = cfg_pool
             rep.info("pool from registry", pool)
@@ -389,6 +391,7 @@ def main():
 
     # ---------------------------------------------------------------- TWAP
     section("TWAP")
+    listing_check(ch, rep, registry, checker, token, asset, pool)
 
     def twap_tick(window, block=None):
         d = ch.call(pool, "observe(uint32[])", "[%d,0]" % window, block=block)
@@ -556,7 +559,12 @@ def main():
     section("Listing simulation from the Safe")
     data = calldata("listToken(address,(uint8,uint8,address,address))", token, "(1,0,%s,%s)" % (pool, ZERO))
     if args.recheck:
-        rep.info("skipped", "recheck mode: the token is already listed")
+        try:
+            q1 = ch.u(checker, "getExpectedOut(uint256,address,address)", 10 ** dec, token, asset)
+            q2 = ch.u(checker, "getExpectedOut(uint256,address,address)", 10 ** quote_dec, asset, token)
+            rep.check(q1 > 0 and q2 > 0, "live checker quotes both ways")
+        except RpcError as e:
+            rep.fail("live checker quotes both ways", short_err(e))
     else:
         try:
             calls = [

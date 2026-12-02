@@ -13,6 +13,7 @@ import {Addresses} from "@fps/addresses/Addresses.sol";
 
 import {ICLPool} from "@interfaces/ICLPool.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
+import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
 import {TickMath} from "@libraries/uniswap/TickMath.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
@@ -73,6 +74,18 @@ contract StockAccountHardenCheckerTest is Test {
         proposal.setPrimaryForkId(vm.activeFork());
         proposal.setAddresses(addresses);
         proposal.deploy();
+        // Rehearsal prerequisite only: grow local fork rings; never broadcast live pool changes.
+        address[] memory listed = registry.allTokens();
+        uint16 required = uint16(uint256(registry.twapWindow()) + proposal.BASELINE_WINDOW() + 1);
+        for (uint256 i; i < listed.length; i++) {
+            IStockAccountRegistry.TokenConfig memory cfg = registry.tokenConfig(listed[i]);
+            if (
+                cfg.status != IStockAccountRegistry.TokenStatus.Halted
+                    && cfg.source == IStockAccountRegistry.PriceSource.PoolTwap
+            ) {
+                ICLPool(cfg.pool).increaseObservationCardinalityNext(required);
+            }
+        }
         proposal.preBuildMock();
     }
 

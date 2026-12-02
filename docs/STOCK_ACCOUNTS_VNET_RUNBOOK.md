@@ -408,16 +408,19 @@ The check simulates against a Base fork and sends nothing; for a short pool it p
 and `--broadcast --account mamo-test`, sending `increaseObservationCardinalityNext` from the deployer.
 Run the check again afterwards; only that read says what is on chain.
 
-The target is the checker's history (`twapWindow` plus its 1,800-second baseline) plus one, capped at
-`type(uint16).max`: a pool writes at most one observation per distinct block timestamp, Base's timestamp
+The target is the live checker's history (`twapWindow + baselineWindow`) plus one. Targets above
+`type(uint16).max` fail; they are never silently capped: a pool writes at most one observation per distinct block timestamp, Base's timestamp
 advances by one second, and `observe` needs its oldest slot at or before `now - history`, so a ring of N
 slots reaches back N - 1 seconds — **1,981 for the configured 180-second window**. `twapWindow` is read
 from the deployed registry when `STOCK_ACCOUNT_REGISTRY` is in the address book, and from the deploy
-config before that. The run below predates the baseline and the per-second model (its target was 180).
+config before that. The live checker supplies baseline, liquidity floor and deviation limit. Legacy checkers
+are explicitly uncertified; prospective 023 targets support preparation only. Live token configuration
+selects eligible pools; bootstrap uses the configured token list. Both liquidity means, decimals, actual
+history and live pricing probes must pass. The run below predates the baseline and the per-second model (its target was 180).
 
 The grow step only sends `increaseObservationCardinalityNext` to a pool whose `observationCardinalityNext`
-is below the target, so a second grow run sends nothing. With the 1,981 target, the MSTRc, MUc and PLTRc
-pools (1801) need a grow; the others sit above it and are untouched. The output below is from that older run:
+is below the target, so a second grow run sends nothing. At block 64,405,000, seven listed pools were below 1,981: TTWOc (900), NFLXc (1,200),
+and MSTRc, MUc, PLTRc, AMDc, ORCLc (1,801). Always read live state; this is a historical inventory. The output below is from that older run:
 
 ```
 twap window: 180 seconds, required cardinality: 180
@@ -547,9 +550,11 @@ Three things call it:
   little less of what it is about to receive. CoW runs the hook inside the settlement, after the trade
   legs, so the fee is valued on the post-trade NAV. Every position is one more pool TWAP read in that
   NAV, and anyone can send an account one raw unit of every listed token, so the worst case is every
-  listed token held. Measured cold on a Base fork (`make stock-fee-hook-gas`) it costs 275k, plus 93k
-  per held token and 14k per listed token: 1.39M with 019's twelve listings all held and 3.32M at the
-  30-token cap, inside 80% of the limit. A quiet vnet or a warped fork reads much lower, because every pool's newest
+  listed token held. Historical 019 measurements (old checker, block 52,650,000) fitted 275k plus 93k
+  per held token and 14k per listed token. Those numbers do not establish the hardened checker's budget
+  or all possible donated holdings at the current 100-token source cap. `make stock-fee-hook-gas` includes a separate hardened 17-holding fixture
+  at block 64,405,000, populated rings up to 5,401, cold estimates and capped warmed calls that assert
+  actual fee payment. See [verification results](PR129_DEFENSIVE_VERIFICATION.md). A quiet vnet or a warped fork reads much lower, because every pool's newest
   observation is then older than the TWAP window and `observe` takes its cheap branch.
 - **Withdrawals.** They pay the fee before they pay the owner, so nobody leaves ahead of it. The cash
   exits, `withdraw` and `withdrawAll`, pay in USDC after their sells. The in-kind exits,

@@ -10,6 +10,8 @@ import {MultisigProposal} from "@fps/src/proposals/MultisigProposal.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 
+import {StockPoolReadiness} from "@script/StockPoolReadiness.sol";
+
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
 
 /**
@@ -102,11 +104,13 @@ contract HardenStockPriceChecker is MultisigProposal {
             vm.etch(tokens[i], address(new MockERC20Decimals("stock", STOCK_DECIMALS)).code);
         }
 
+        _requirePoolReadiness();
         _parametersBefore = _parameters();
         _snapshotted = true;
     }
 
     function build() public override buildModifier(addresses.getAddress("MAMO_MULTISIG")) {
+        _requirePoolReadiness();
         _registry().setPriceChecker(ISlippagePriceChecker(addresses.getAddress(CHECKER_KEY)));
     }
 
@@ -133,6 +137,8 @@ contract HardenStockPriceChecker is MultisigProposal {
         assertEq(checker.maxTwapDeviationTicks(), MAX_TWAP_DEVIATION_TICKS, "max deviation");
         assertEq(checker.minHarmonicLiquidity(), MIN_HARMONIC_LIQUIDITY, "min harmonic liquidity");
 
+        _requirePoolReadiness();
+
         // A clean window quotes exactly as before, in both directions
         address asset = stockRegistry.asset();
         address[] memory tokens = stockRegistry.allTokens();
@@ -141,6 +147,23 @@ contract HardenStockPriceChecker is MultisigProposal {
             uint256 oneToken = 10 ** STOCK_DECIMALS;
             assertEq(checker.getExpectedOut(oneToken, tokens[i], asset), old.getExpectedOut(oneToken, tokens[i], asset));
             assertEq(checker.getExpectedOut(1e6, asset, tokens[i]), old.getExpectedOut(1e6, asset, tokens[i]));
+        }
+    }
+
+    /// @dev Capacity is necessary but not sufficient; retain validate's real pricing probes too.
+    function _requirePoolReadiness() internal view {
+        StockAccountRegistry r = _registry();
+        address[] memory tokens = r.allTokens();
+        uint256 history = uint256(r.twapWindow()) + BASELINE_WINDOW;
+        for (uint256 i; i < tokens.length; i++) {
+            IStockAccountRegistry.TokenConfig memory cfg = r.tokenConfig(tokens[i]);
+            if (cfg.status == IStockAccountRegistry.TokenStatus.None
+                || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+                || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap) continue;
+            StockPoolReadiness.requireRing(cfg.pool, history);
+            StockPoolReadiness.requireDecimals(tokens[i], r.asset());
+            StockPoolReadiness.probe(cfg.pool, r.twapWindow(), BASELINE_WINDOW,
+                MAX_TWAP_DEVIATION_TICKS, MIN_HARMONIC_LIQUIDITY);
         }
     }
 

@@ -37,6 +37,12 @@ to push that reference far enough to be worth attacking, and what they can take 
 numbers are measured on a pinned Base fork (block 51,181,271) by
 `test/StockAccountPriceChecker.integration.t.sol`.
 
+## Historical unguarded-checker study
+
+The following sections through “Fresh pools” describe the older checker and historical fixtures. They
+are not measurements of the hardened checker or claims that its guards establish an absolute price
+bound. Current defensive behavior and corrected ANTc calibration are in [Liquidity guards](#liquidity-guards-moo-1164).
+
 ## The pool at the pin
 
 The NVDAc/USDC pool (`0x853F5f1B92b16714Fe6CDA67CAad0856B83C7ab9`, tick spacing 10, fee tier 500)
@@ -223,7 +229,7 @@ it has carried trading for longer than the window.
 
 ## Liquidity guards (MOO-1164)
 
-Every PoolTwap quote reads one `observe([twapWindow + 1800, twapWindow, 0])` and is refused when:
+Every PoolTwap quote reads one `observe([twapWindow + baselineWindow, twapWindow, 0])` (023 sets `baselineWindow = 1800`) and is refused when:
 
 | guard | error |
 | ----- | ----- |
@@ -234,12 +240,12 @@ Every PoolTwap quote reads one `observe([twapWindow + 1800, twapWindow, 0])` and
 
 Harmonic-mean liquidity over a span is `span * 2^128 / Δ secondsPerLiquidityCumulativeX128`. The two
 floor checks share one error (selector unchanged), the history check runs first, and both read the same
-observations, so the ring size stays `twapWindow + 1800 + 1` slots (1,981 at the current 180 s window,
+observations, so the ring size stays `uint256(twapWindow) + baselineWindow + 1` slots (1,981 at the current 180 s window,
 what pool readiness requires today). The window check exists because the
 history mean weights the baseline 10:1: a deep baseline alone lets a window up to
 `(twapWindow + 1800) / twapWindow` (11x at 180 s) thinner than the floor through.
 
-**Threshold.** One floor, `1e11`, for both spans: a harmonic mean of in-range liquidity over time, not
+**Threshold.** Raw liquidity assumes 8-decimal stocks paired with 6-decimal USDC; listing/readiness tools reject other decimal scales. One floor, `1e11`, for both spans: a harmonic mean of in-range liquidity over time, not
 the size of any one position. Two other numbers bracket it:
 
 - Full-range floor positions, the depth a price held on them alone would read. `ticks(±887,270).liquidityGross`
@@ -275,14 +281,29 @@ valuation (`StockAccountStrategy._valuation` leaves it out of `nav`). On such an
   non-halted holdings pro rata, within the owner's per-token caps. The refused token is left unsold,
   and the call reverts with `InsufficientBalance` if those holdings cannot cover the shortfall.
 - `withdrawAll` sells only the priceable holdings, so the refused token stays in the account.
+- `deposit` can revert `AccountBelowMinimum` because incomplete NAV leaves out the refused holding.
+- `depositToken` and stock-drop compounding involving the refused stock revert.
 - In-kind exits (`withdrawToken`, `withdrawAllInKind`) keep working.
 
-A healthy 180 s window clears only the window check. A thin stretch keeps weighing on the window plus
-baseline mean until it has left that span, so the history check can keep refusing for up to 1,980 s
-(`twapWindow + 1800`) at the current settings. `setPriceChecker` (proposal 023 itself) and
-`setTwapWindow` probe every non-halted token through the checker, and `listToken` or un-halting probes
-the one token, so each reverts while a probed pool is below the floor; a batch that lands in one of
-these dips is executed again a few minutes later.
+A healthy 180 s window clears only the window check. A finite thin interval continues to weigh on the
+history mean until it ages out of `twapWindow + baselineWindow` (1,980 s under 023). This is **not a universal
+wall-clock outage cap**: ongoing/repeated low liquidity, insufficient history, sequencer gating or a new
+deviation can keep refusing quotes indefinitely. Recovery requires all guards to pass together.
+`setPriceChecker`, `setTwapWindow`, listing and reactivation probe priceability; retry only after health
+recovers, not after a fixed delay. Proposal 023 checks capacity and actual history before build and again
+in validation, retaining both-direction pricing comparisons. Growing capacity is a separate prerequisite.
+
+The 2,000-tick limit is **per comparison of the current window mean against its immediately preceding
+baseline**, a price ratio of `1.0001^2000 ≈ 1.2214` (inverse ≈ 0.8187). It is not an absolute fair-value
+bound, a cumulative drift limit, or a universal “22% per 33 minutes” rate cap. Successive accepted windows
+can drift, and liquidity is depth rather than an independent price anchor. Historic large-displacement
+capital figures above do not establish a minimum economic cost near spot.
+
+Thresholds are immutable. Retuning requires a replacement checker, governance/timelock execution and
+repointing stock-drop routes; this change adds no emergency knob or per-pool floor. Use the
+[read-only monitor](STOCK_ACCOUNT_LISTING.md#continuous-read-only-monitoring) for both means at 2× floor
+and checker errors. During an outage, operators should surface deferred fees/order failures and users'
+in-kind exits.
 
 ## Market-closed caveat
 

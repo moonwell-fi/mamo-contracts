@@ -37,6 +37,7 @@ contract StockAccountPriceChecker is ISlippagePriceChecker {
     uint24 public immutable maxTwapDeviationTicks;
     /// @dev Smallest harmonic-mean in-range liquidity over the TWAP window alone and over window plus baseline: an
     ///      absolute anchor that a price held on a thin floor position cannot meet.
+    /// @dev Raw L is calibrated for 8-decimal stocks / 6-decimal USDC; operator listing checks enforce that assumption.
     uint128 public immutable minHarmonicLiquidity;
 
     error ZeroAddress();
