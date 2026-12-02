@@ -267,8 +267,12 @@ TWAP moves and the legs round up. Anyone sending the account 1 USDC or more of a
 `tokens` also makes that withdrawal revert; the owner previews again, or exits through `withdrawAll`
 or `withdrawAllInKind`. See `docs/STOCK_ACCOUNT_PRICE_CHECKER.md`.
 
-Before signing, run `make stock-pool-readiness`, and if it names any pool as short, run
-`make stock-pool-grow` and then the check again (see [Pool readiness](#pool-readiness)). The
+Before signing, check each proposed `PoolTwap` listing with
+`POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness`.
+If capacity is short, separately authorize `make stock-pool-grow` with the same candidate `POOLS`,
+then recheck with that override. Unscoped commands select live registry pools, not necessarily the
+proposed listings. Candidate metrics require both-direction quotes under the proposed configuration
+in a local listing simulation before certification (see [Pool readiness](#pool-readiness)). The
 fork rehearsal is `test/StockAccountRedeploy.integration.t.sol` (`make stock-accounts-redeploy`):
 019 hook by hook, a v2 account lifecycle, and a v1 account exiting after the pause.
 
@@ -379,10 +383,15 @@ entries by exact address and counting the pool-priced ones.
 factory. The registry probes every listing and every raise back to `Active` through it, so a token
 the checker cannot quote at all — no pool against `asset`, or a pool whose history is shorter than
 `twapWindow` — is refused. The probe only checks for a non-zero quote, in both directions; it does
-not check the pool's liquidity or observation history, so `make stock-pool-readiness` (and
-`make stock-pool-grow` for any pool it reports as short) is a mandatory step before every listing (see
-below). Lowering a token to `SellOnly` or `Halted` never
-probes. Never list `asset` itself; the registry refuses it with `AssetNotListable`.
+not independently certify pool capacity or history. Before each `PoolTwap` listing, run
+`POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness`.
+Any required, separately authorized `make stock-pool-grow` and subsequent readiness recheck must
+keep that same candidate `POOLS` override. Unscoped readiness checks cover live eligible pools;
+they do not certify an unlisted or replacement candidate. Confirm candidate pool/source and both
+quote directions in a local listing or rotation simulation (see [Pool readiness](#pool-readiness)).
+These TWAP readiness/growth requirements do not apply to `Chainlink` listings; their feed and quote
+checks still apply. Lowering a token to `SellOnly` or `Halted` never probes. Never list `asset` itself;
+the registry refuses it with `AssetNotListable`.
 
 The registry puts floors under the caps: `maxWithdrawSlippageBps` at least 50, `maxBackendSlippageBps`
 at least 10 and `maxDeviationBps` at least 100, and the `twapWindow` must sit between 60 and 3600
@@ -393,57 +402,56 @@ depeg does not show in its price. The depeg procedure is the guardian halt.
 
 ### Pool readiness
 
-A `PoolTwap` token is only listable once its pool can serve a `twapWindow`-long `observe`, which needs
-enough observation slots in the pool's ring. `script/StockAccountsPoolReadiness.s.sol` does this in two
-named steps:
+A `PoolTwap` candidate needs its own capacity, history, decimals and liquidity checks, followed by
+both-direction quotes under the candidate configuration in a local listing or rotation simulation.
+Use the actual candidate stock/USDC pool (8/6 decimals), not an unrelated cbBTC pool:
 
 ```bash
-make stock-pool-readiness                                  # 1. check, read-only: every PoolTwap pool
-POOLS=0x3F53aFD15909bF5B1c5963b5C0D28123668ce174 make stock-pool-readiness
-make stock-pool-grow                                       # 2. grow the short ones (broadcasts)
+make stock-pool-readiness                                  # live eligible PoolTwap pools
+POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness # candidate metrics; see certification below
+POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-grow      # separate authorized broadcast operation
 ```
+
+Keep the same `POOLS` override for check and grow; omitting it selects live registry pools.
 
 The check simulates against a Base fork and sends nothing; for a short pool it prints
 `needs growing to N, run make stock-pool-grow`. `stock-pool-grow` runs the same script with `GROW=1`
 and `--broadcast --account mamo-test`, sending `increaseObservationCardinalityNext` from the deployer.
 Run the check again afterwards; only that read says what is on chain.
 
-The target is `twapWindow / 2 x 2`, capped at `type(uint16).max`: Base produces a block about every two
-seconds, so a 180-second window needs about 90 observations, and the ring is sized at twice that for
-headroom — **180 for the configured 180-second window**. `twapWindow` is read from the deployed
-registry when `STOCK_ACCOUNT_REGISTRY` is in the address book, and from the deploy config before that.
+The target is the live checker's history (`twapWindow + baselineWindow`) plus one. Targets above
+`type(uint16).max` fail; they are never silently capped: a pool writes at most one observation per distinct block timestamp, Base's timestamp
+advances by one second, and `observe` needs its oldest slot at or before `now - history`, so a ring of N
+slots reaches back N - 1 seconds — **1,981 for the configured 180-second window**. `twapWindow` is read
+from the deployed registry when `STOCK_ACCOUNT_REGISTRY` is in the address book, and from the deploy
+config before that. The live checker supplies baseline, liquidity floor and deviation limit. Legacy checkers
+are explicitly uncertified; prospective 023 targets support preparation only. Live token configuration
+selects eligible pools; bootstrap uses the configured token list. Both liquidity means, decimals, actual
+history and live pricing probes must pass. A quote counts only when the checker's registry config is
+eligible `PoolTwap` and points to the exact probed pool. New listings, rotations and Chainlink routes
+print candidate metrics but remain NOT READY pending configuration confirmation. Confirm the candidate
+pool/source in the local listing or rotation simulation, then obtain both quotes there; an old pool's
+successful quote never certifies a replacement. Bootstrap and legacy settings remain preparation only.
 
-The grow step only sends `increaseObservationCardinalityNext` to a pool whose `observationCardinalityNext`
-is below the target, so a second grow run sends nothing. All twelve pools already sit above it (2048 on
-most, 1000 on the MUc and PLTRc pools, 8000 on NVDAc) and are untouched:
+The grow step only sends `increaseObservationCardinalityNext` when capacity is short. A second grow
+run sends nothing. For window 180 and baseline 1800, the target is **1981**, not 180 or 1980.
+`cardinality` is the ring's current search size, not a count of initialized observations; expansion can
+include uninitialized slots. `cardinalityNext` is allocated capacity. Neither proves elapsed history:
+`observe([1980,180,0])` must answer and both liquidity means must pass.
 
+Illustrative capacity output (not evidence of live readiness):
+
+```text
+POOLS <candidate-stock-USDC-pool> 1/1 required 1981
+  needs growing to 1981, run make stock-pool-grow
+# After a separately authorized grow:
+POOLS <candidate-stock-USDC-pool> 1/1981 required 1981
 ```
-twap window: 180 seconds, required cardinality: 180
-AAPLc  0xA3b1E3f9747065e2073722Ff4c9027d3eA4994F0  2048/2048 required 180
-  serves window: yes
-```
 
-`POOLS` overrides the token list with a comma-separated pool list, which is how the grow path is
-demonstrated without touching a launch pool. The cbBTC/USDC pool at
-`0x3F53aFD15909bF5B1c5963b5C0D28123668ce174` is still at cardinality 1; the check reports it, and the
-grow (here against a fork) grows it:
 
-```
-POOLS  0x3F53aFD15909bF5B1c5963b5C0D28123668ce174  1/1 required 180
-  needs growing to 180, run make stock-pool-grow
-  serves window: yes
-
-POOLS  0x3F53aFD15909bF5B1c5963b5C0D28123668ce174  1/1 required 180      (GROW=1)
-  grown to 1/180
-  serves window: yes
-```
-
-`observationCardinality` itself only moves later, when the pool next writes an observation; `next` is
-the slot count the pool has paid for.
-
-The `serves window` line is **information, never a gate**. `observe` can succeed on a ring that has not
-filled yet (a pool with one stale observation extrapolates), and it fails on a freshly grown ring that
-has not accumulated blocks. Only `listToken` decides, through the registry's own probe.
+A successful history read can use extrapolation from older observations; it does not prove every slot
+is initialized. Readiness requires the capacity target and successful history/liquidity probes together.
+The registry's listing/rotation transaction independently enforces priceability for its configured pool.
 
 `vnet-up.sh` runs the readiness script with `GROW=1` against the vnet just before the deploy, so a
 fresh fork has its pools grown before step 8 probes them.
@@ -545,9 +553,11 @@ Three things call it:
   little less of what it is about to receive. CoW runs the hook inside the settlement, after the trade
   legs, so the fee is valued on the post-trade NAV. Every position is one more pool TWAP read in that
   NAV, and anyone can send an account one raw unit of every listed token, so the worst case is every
-  listed token held. Measured cold on a Base fork (`make stock-fee-hook-gas`) it costs 275k, plus 93k
-  per held token and 14k per listed token: 1.39M with 019's twelve listings all held and 3.32M at the
-  30-token cap, inside 80% of the limit. A quiet vnet or a warped fork reads much lower, because every pool's newest
+  listed token held. Historical 019 measurements (old checker, block 52,650,000) fitted 275k plus 93k
+  per held token and 14k per listed token. Those numbers do not establish the hardened checker's budget
+  or all possible donated holdings at the current 100-token source cap. `make stock-fee-hook-gas` includes a separate hardened 17-holding fixture
+  at block 64,405,000, reported ring cardinalities up to 5,401, cold estimates and capped warmed calls that assert
+  actual fee payment. See [verification results](PR129_DEFENSIVE_VERIFICATION.md). A quiet vnet or a warped fork reads much lower, because every pool's newest
   observation is then older than the TWAP window and `observe` takes its cheap branch.
 - **Withdrawals.** They pay the fee before they pay the owner, so nobody leaves ahead of it. The cash
   exits, `withdraw` and `withdrawAll`, pay in USDC after their sells. The in-kind exits,

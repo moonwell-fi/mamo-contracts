@@ -20,6 +20,8 @@ import sys
 import time
 import urllib.request
 
+from pool_health import listing_check
+
 MIN_TICK, MAX_TICK = -887272, 887272
 TOPIC_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
 TOPIC_MINT = "0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde"
@@ -48,20 +50,29 @@ class Rpc:
                 self.calls += 1
                 if "error" in out:
                     raise RpcError(out["error"])
+                if "result" not in out or out["result"] is None:
+                    raise ValueError("missing RPC result")
                 return out["result"]
             except RpcError as e:
                 # A revert is an answer, not a transport failure: hand it back at once.
-                if isinstance(e.args[0], dict) and e.args[0].get("code") == 3:
+                if e.is_revert:
                     raise
                 last = e
             except Exception as e:  # noqa: BLE001 - transport errors are retried, nothing else is swallowed
                 last = e
             time.sleep(1.5 * (attempt + 1))
-        raise RpcError("rpc %s failed after %d tries: %s" % (method, tries, type(last).__name__))
+        raise RpcError("rpc %s failed after %d tries: %s" % (method, tries, type(last).__name__), transport=True) from last
 
 
 class RpcError(Exception):
-    pass
+    def __init__(self, error, transport=False):
+        super().__init__(error)
+        self.error = error
+        self.code = error.get("code") if isinstance(error, dict) else None
+        self.data = error.get("data") if isinstance(error, dict) else None
+        message = str(error.get("message", "")).lower() if isinstance(error, dict) else ""
+        self.is_revert = not transport and (self.code == 3 or "execution reverted" in message)
+        self.transport = transport or not self.is_revert
 
 
 _sel_cache = {}
@@ -127,7 +138,11 @@ class Chain:
         return self.rpc("eth_call", [tx, block or self.tag])
 
     def u(self, to, sig, *args, block=None):
-        return words(self.call(to, sig, *args, block=block))[0]
+        data = self.call(to, sig, *args, block=block)
+        if (not isinstance(data, str) or len(data) != 66 or not data.startswith("0x")
+                or any(c not in "0123456789abcdefABCDEF" for c in data[2:])):
+            raise ValueError("expected exactly one ABI-encoded uint256")
+        return int(data[2:], 16)
 
     def addr(self, to, sig, *args):
         return addr_word(self.u(to, sig, *args))
@@ -254,12 +269,14 @@ def main():
     ch = Chain(rpc, hex(head))
     rep = Report()
     book = {e["name"]: e["addr"] for e in json.load(open(args.addresses))}
-    for name in ("STOCK_ACCOUNT_REGISTRY", MULTISIG_BOOK_NAME, "AERODROME_SLIPSTREAM_V3_METAQUOTER"):
+    required_names = ("STOCK_ACCOUNT_REGISTRY",) if args.recheck else (
+        "STOCK_ACCOUNT_REGISTRY", MULTISIG_BOOK_NAME, "AERODROME_SLIPSTREAM_V3_METAQUOTER")
+    for name in required_names:
         if name not in book:
             sys.exit("%s missing from %s" % (name, args.addresses))
     registry = book["STOCK_ACCOUNT_REGISTRY"]
-    safe = book[MULTISIG_BOOK_NAME]
-    quoter = book["AERODROME_SLIPSTREAM_V3_METAQUOTER"]
+    safe = book.get(MULTISIG_BOOK_NAME)
+    quoter = book.get("AERODROME_SLIPSTREAM_V3_METAQUOTER")
     token = cast("to-check-sum-address", args.token)
 
     head_ts = ch.ts(head)
@@ -270,6 +287,23 @@ def main():
     section("Registry")
     asset = ch.addr(registry, "asset()")
     checker = ch.addr(registry, "priceChecker()")
+    recheck_cfg = words(ch.call(registry, "tokenConfig(address)", token)) if args.recheck else None
+    if args.recheck and recheck_cfg[1] == 1:
+        # Chainlink routes need neither a pool nor hardened PoolTwap settings.
+        rep.check(args.pool is None, "--pool is not supported for Chainlink recheck")
+        rep.check(recheck_cfg[0] in (1, 2), "token is active or sell-only")
+        rep.check(ch.u(registry, "paused()") == 0, "registry not paused")
+        rep.check(token.lower() != asset.lower(), "token is not the asset")
+        rep.check(len(ch.code(token)) > 2, "token has code")
+        rep.check(recheck_cfg[3] != 0, "Chainlink feed configured")
+        for src, dst in ((token, asset), (asset, token)):
+            try:
+                amount = 10 ** ch.u(src, "decimals()")
+                quote = ch.u(checker, "getExpectedOut(uint256,address,address)", amount, src, dst)
+                rep.check(quote > 0, "live Chainlink quote", "%s -> %s" % (src, dst))
+            except (RpcError, ValueError, IndexError) as exc:
+                rep.fail("live Chainlink quote", short_err(exc))
+        print_calldata_and_exit(rep, token, None, None, None, args, head)
     router = ch.addr(registry, "aerodromeRouter()")
     factory = ch.addr(router, "factory()")
     twap_window = ch.u(registry, "twapWindow()")
@@ -349,7 +383,7 @@ def main():
     if args.recheck and cfg_pool and cfg_pool != ZERO:
         # The checker prices from tokenConfig.pool; a recheck has to look at that pool, not the factory's first.
         if pool and pool.lower() != cfg_pool.lower():
-            rep.warn("--pool differs from the registry's pool", "%s configured, checking %s as asked" % (cfg_pool, pool))
+            rep.fail("--pool differs from the registry's pool", "%s configured, checking %s as asked" % (cfg_pool, pool))
         else:
             pool = cfg_pool
             rep.info("pool from registry", pool)
@@ -389,6 +423,7 @@ def main():
 
     # ---------------------------------------------------------------- TWAP
     section("TWAP")
+    listing_check(ch, rep, registry, checker, token, asset, pool)
 
     def twap_tick(window, block=None):
         d = ch.call(pool, "observe(uint32[])", "[%d,0]" % window, block=block)
@@ -556,7 +591,12 @@ def main():
     section("Listing simulation from the Safe")
     data = calldata("listToken(address,(uint8,uint8,address,address))", token, "(1,0,%s,%s)" % (pool, ZERO))
     if args.recheck:
-        rep.info("skipped", "recheck mode: the token is already listed")
+        try:
+            q1 = ch.u(checker, "getExpectedOut(uint256,address,address)", 10 ** dec, token, asset)
+            q2 = ch.u(checker, "getExpectedOut(uint256,address,address)", 10 ** quote_dec, asset, token)
+            rep.check(q1 > 0 and q2 > 0, "live checker quotes both ways")
+        except RpcError as e:
+            rep.fail("live checker quotes both ways", short_err(e))
     else:
         try:
             calls = [
