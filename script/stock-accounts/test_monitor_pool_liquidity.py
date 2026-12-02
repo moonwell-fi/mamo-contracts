@@ -161,6 +161,27 @@ class RealInspectMonitorTests(unittest.TestCase):
         self.assertEqual((code, row['status']), (0, 'OK'))
         self.assertEqual(row['cardinalityNext'], 1981)
 
+    def test_truncated_quote_in_either_direction_is_incomplete(self):
+        for direction in (0, 1):
+            for failure in ('0x12', '0x00'):
+                with self.subTest(direction=direction, failure=failure):
+                    quotes = [abi(100), abi(100)]
+                    quotes[direction] = failure
+                    code, row = self.snapshot(quotes=quotes)
+                    self.assertEqual((code, row['status']), (2, 'INCOMPLETE'))
+                    self.assertEqual(row['quoteError'], 'ValueError')
+                    self.assertEqual(row['errors'], [])
+
+    def test_full_width_zero_quote_in_either_direction_is_alert(self):
+        for direction in (0, 1):
+            with self.subTest(direction=direction):
+                quotes = [abi(100), abi(100)]
+                quotes[direction] = abi(0)
+                code, row = self.snapshot(quotes=quotes)
+                self.assertEqual((code, row['status']), (1, 'ALERT'))
+                self.assertEqual(row['errors'], ['ZeroQuote'])
+                self.assertNotIn('quoteError', row)
+
     def test_observe_revert_and_insufficient_observations_alert(self):
         for error in ({'code': 3, 'message': 'execution reverted'},
                       {'code': -32000, 'message': 'execution reverted: OLD'}):
@@ -194,6 +215,32 @@ class RealInspectMonitorTests(unittest.TestCase):
                     quotes[direction] = failure
                     code, row = self.snapshot(self.quote_revert(), quotes)
                     self.assertEqual((code, row['status']), (2, 'INCOMPLETE'))
+
+
+class ScalarAbiTests(unittest.TestCase):
+    def decode(self, response):
+        chain = monitor.listing.Chain(None, 'latest')
+        with patch.object(chain, 'call', return_value=response):
+            return chain.u('checker', 'value()')
+
+    def test_rejects_malformed_scalar(self):
+        invalid = [None, False, 0, 100, [], {}, abi(0).encode(),
+                   '', '0x', '0x12', '0x00', '0x' + '0' * 63,
+                   '0x' + '0' * 65, abi(1, 2), '0' * 64,
+                   '0X' + '0' * 64, ' ' + abi(0), abi(0) + '\n',
+                   '0x' + '0' * 63 + ' ', '0x' + '0' * 63 + 'g',
+                   '0x+' + '0' * 63, '0x-' + '0' * 63,
+                   '0x' + '0' * 62 + '_1', '0x' + '\uff10' * 64]
+        for response in invalid:
+            with self.subTest(response=response):
+                with self.assertRaises(ValueError):
+                    self.decode(response)
+
+    def test_accepts_exact_uint256(self):
+        for value in (0, 1, 100, 2**256 - 1):
+            for response in (abi(value), '0x' + abi(value)[2:].upper()):
+                with self.subTest(response=response):
+                    self.assertEqual(self.decode(response), value)
 
 
 if __name__ == '__main__': unittest.main()

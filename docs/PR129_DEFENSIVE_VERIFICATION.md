@@ -1,5 +1,25 @@
 # PR 129 defensive follow-up verification
 
+## Scalar ABI correction — 2026-12-02
+
+Starting head: `92db147df7e1f351de5a7312d453518a6bbd010d`, confirmed against PR 129.
+`Chain.u` now requires `0x` plus exactly 64 ASCII hex digits and raises `ValueError`
+for malformed scalars. Shared multiword parsing is unchanged; full-width zero remains valid.
+
+New healthy-pool HTTP regressions exercise real `Chain.u` and `main`, with `0x12` and
+`0x00` in each direction separately and a valid other quote. Both directions must run.
+Before the parser change, all four cases failed: `0x12` produced OK/0 and `0x00` ALERT/1.
+Afterward all produce INCOMPLETE/2. Full-width zero still produces ZeroQuote/ALERT/1;
+valid nonzero quotes produce OK/0. Direct scalar tests cover malformed types, lengths,
+prefixes, whitespace, non-ASCII digits, signs, underscores and bad hex, plus uint256 bounds.
+
+Verification: original-parser monitor suite red (16 tests, 17 subtest failures and 9 errors);
+all script Python tests green (30 tests, subcases included), all script Python files
+passed `py_compile`, and `git diff --check` passed. Ordinary unittest output is saved in
+`/tmp/pr129-abi-red.log` and `/tmp/pr129-abi-green.log`; compile/diff evidence is in
+`/tmp/pr129-abi-checks.log`. Fixtures are synthetic and HTTP is mocked: no live-chain
+validation, Solidity work, vulnerability reproduction, merge or deployment ran this round.
+
 ## Review round 2 — 2026-12-02
 
 Starting head: `3a3f548d3bcea1488e8f08f572c2d5b9aacc0f31`, confirmed against open PR 129.

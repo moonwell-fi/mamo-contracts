@@ -138,7 +138,11 @@ class Chain:
         return self.rpc("eth_call", [tx, block or self.tag])
 
     def u(self, to, sig, *args, block=None):
-        return words(self.call(to, sig, *args, block=block))[0]
+        data = self.call(to, sig, *args, block=block)
+        if (not isinstance(data, str) or len(data) != 66 or not data.startswith("0x")
+                or any(c not in "0123456789abcdefABCDEF" for c in data[2:])):
+            raise ValueError("expected exactly one ABI-encoded uint256")
+        return int(data[2:], 16)
 
     def addr(self, to, sig, *args):
         return addr_word(self.u(to, sig, *args))
