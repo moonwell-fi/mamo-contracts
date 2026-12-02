@@ -67,12 +67,15 @@ contract HardenStockPriceChecker is MultisigProposal {
         return "Point the stock registry at a price checker that refuses a pool TWAP whose window held zero in-range liquidity or strays more than 2,000 ticks from the 30 minutes before it, or whose window, or window and baseline together, held a harmonic-mean liquidity below 1e11";
     }
 
-    function deploy() public override {
+    function deploy() public virtual override {
+        _deployCandidate(true);
+    }
+
+    /// @dev Shared construction/registration; only production enters a broadcast context.
+    function _deployCandidate(bool broadcast) internal {
         if (addresses.isAddressSet(OLD_CHECKER_KEY)) return;
-
         StockAccountPriceChecker old = StockAccountPriceChecker(addresses.getAddress(CHECKER_KEY));
-
-        vm.startBroadcast(addresses.getAddress("DEPLOYER_EOA"));
+        if (broadcast) vm.startBroadcast(addresses.getAddress("DEPLOYER_EOA"));
         StockAccountPriceChecker checker = new StockAccountPriceChecker(
             old.registry(),
             old.quoteAsset(),
@@ -83,7 +86,8 @@ contract HardenStockPriceChecker is MultisigProposal {
             MAX_TWAP_DEVIATION_TICKS,
             MIN_HARMONIC_LIQUIDITY
         );
-        vm.stopBroadcast();
+
+        if (broadcast) vm.stopBroadcast();
 
         addresses.changeAddress(CHECKER_KEY, address(checker), true);
         addresses.addAddress(OLD_CHECKER_KEY, address(old), true);

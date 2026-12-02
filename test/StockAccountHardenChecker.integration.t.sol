@@ -21,6 +21,13 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
+/// @dev Same proposal construction and registration, without broadcast cheatcodes.
+contract LocalHardenStockPriceChecker is HardenStockPriceChecker {
+    function deploy() public override {
+        _deployCandidate(false);
+    }
+}
+
 /**
  * @title StockAccountHardenCheckerTest
  * @notice Base-fork rehearsal of multisig proposal 023, then the MOO-1164 drain replayed on a live account
@@ -30,7 +37,7 @@ contract StockAccountHardenCheckerTest is Test {
     /// @dev After ANTc was listed (59,618,114) on the live V2 registry
     uint256 internal constant PINNED_BLOCK = 61_320_000;
 
-    /// @dev 7702-delegated on Base; cleared so the rehearsal can broadcast from it
+    /// @dev 7702-delegated on Base; cleared for the local FPS address-book checks
     address internal constant DEPLOYER_EOA = 0xDca82E03057329f53Ed4173429D46B0511E46Fb8;
     address internal constant ANTC = 0xb20000000000000000000016e38FD364d271Ba28;
     address internal constant ANTC_POOL = 0x599C4225FE90214795a0be228D20d7680f8CED15;
@@ -70,23 +77,10 @@ contract StockAccountHardenCheckerTest is Test {
 
         registry = StockAccountRegistry(addresses.getAddress("STOCK_ACCOUNT_REGISTRY"));
         usdc = IERC20(addresses.getAddress("USDC"));
-        proposal = new HardenStockPriceChecker();
+        proposal = new LocalHardenStockPriceChecker();
         proposal.setPrimaryForkId(vm.activeFork());
         proposal.setAddresses(addresses);
-        // Construct the candidate on the local fork without entering a broadcast context.
-        StockAccountPriceChecker old = StockAccountPriceChecker(addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER"));
-        StockAccountPriceChecker candidate = new StockAccountPriceChecker(
-            old.registry(),
-            old.quoteAsset(),
-            old.existingChecker(),
-            old.sequencerUptimeFeed(),
-            old.sequencerGracePeriod(),
-            proposal.BASELINE_WINDOW(),
-            proposal.MAX_TWAP_DEVIATION_TICKS(),
-            proposal.MIN_HARMONIC_LIQUIDITY()
-        );
-        addresses.changeAddress("STOCK_ACCOUNT_PRICE_CHECKER", address(candidate), true);
-        addresses.addAddress("STOCK_ACCOUNT_PRICE_CHECKER_PRE_023", address(old), true);
+        proposal.deploy();
         // Rehearsal prerequisite only: grow local fork rings; never broadcast live pool changes.
         address[] memory listed = registry.allTokens();
         uint16 required = uint16(uint256(registry.twapWindow()) + proposal.BASELINE_WINDOW() + 1);
@@ -105,6 +99,11 @@ contract StockAccountHardenCheckerTest is Test {
     function test_hardenStockPriceChecker() public {
         address checker = addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER");
 
+        address old = addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER_PRE_023");
+        proposal.deploy();
+        assertEq(addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER"), checker, "deployment is idempotent");
+        assertEq(addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER_PRE_023"), old, "old checker retained");
+        assertEq(address(registry.priceChecker()), old, "registration does not activate candidate");
         proposal.build();
         proposal.simulate();
         proposal.validate();

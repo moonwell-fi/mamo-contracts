@@ -60,10 +60,14 @@ def main():
                     if ch.u(checker, "getExpectedOut(uint256,address,address)", amount, src, dst) == 0:
                         row["errors"].append("ZeroQuote")
                 except listing.RpcError as exc:
-                    encoded = str(exc).lower()
+                    if not exc.is_revert:
+                        row["quoteError"] = "RpcUnavailable"
+                        exit_code = 2
+                        continue
+                    encoded = str(exc.data).lower()
                     names = [name for selector, name in errors.items() if selector.lower() in encoded]
                     row["errors"].extend(names or ["CheckerRevertedUnknown"])
-            row["status"] = ("INCOMPLETE" if "probeError" in row else
+            row["status"] = ("INCOMPLETE" if "probeError" in row or "quoteError" in row else
                              "ALERT" if row["errors"] or row["nearFloor"] else "OK")
             if row["status"] == "ALERT":
                 exit_code = max(exit_code, 1)

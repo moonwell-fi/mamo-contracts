@@ -7,7 +7,7 @@ import {Addresses} from "@fps/addresses/Addresses.sol";
 import {ICLPool} from "@interfaces/ICLPool.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
-import {StockAccountsPoolReadiness} from "@script/StockAccountsPoolReadiness.s.sol";
+import {StockAccountsPoolReadiness, StockPoolProbe} from "@script/StockAccountsPoolReadiness.s.sol";
 import {StockPoolReadiness} from "@script/StockPoolReadiness.sol";
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
 import {MockStockAccountRegistry} from "@test/mocks/MockStockAccountRegistry.sol";
@@ -20,6 +20,10 @@ contract ReadinessScriptHarness is StockAccountsPoolReadiness {
 
     function readSettings() external view returns (uint32, uint128, uint24, bool) {
         return (baseline, floor, maxDeviation, legacy);
+    }
+
+    function checkPool(address pool) external returns (bool) {
+        return _check("candidate", ICLPool(pool), 1981, false);
     }
 
     function targets() external view returns (address[] memory pools) {
@@ -97,6 +101,92 @@ contract StockReadinessScriptsUnitTest is Test {
         address[] memory pools = script.targets();
         assertEq(pools.length, 1);
         assertEq(pools[0], POOL);
+    }
+
+    function _candidate(address pool, uint256 liquidity) internal {
+        vm.mockCall(pool, abi.encodeCall(ICLPool.token0, ()), abi.encode(stock));
+        vm.mockCall(pool, abi.encodeCall(ICLPool.token1, ()), abi.encode(registry.asset()));
+        vm.mockCall(
+            pool,
+            abi.encodeCall(ICLPool.slot0, ()),
+            abi.encode(uint160(1), int24(0), uint16(0), uint16(1981), uint16(1981), true)
+        );
+        int56[] memory ticks = new int56[](3);
+        uint160[] memory spl = new uint160[](3);
+        spl[1] = uint160((uint256(1800) << 128) / liquidity);
+        spl[2] = spl[1] + uint160((uint256(180) << 128) / liquidity);
+        vm.mockCall(pool, abi.encodeWithSelector(ICLPool.observe.selector), abi.encode(ticks, spl));
+    }
+
+    function test_candidateRequiresMatchingLocalConfiguration() public {
+        _settings(1800);
+        _config(IStockAccountRegistry.TokenStatus.Active, IStockAccountRegistry.PriceSource.PoolTwap);
+        script.load(Addresses(BOOK));
+        vm.mockCall(CHECKER, abi.encodeWithSignature("registry()"), abi.encode(address(registry)));
+        address candidate = address(0xF2);
+        _candidate(candidate, 1e13);
+        // No quote stub: unrelated live quotes must never be called.
+        assertFalse(script.checkPool(candidate));
+        (uint256 h, uint256 w, bool certified) =
+            new StockPoolProbe().check(candidate, registry.asset(), CHECKER, 180, 1800, 1234, 7e11, false);
+        assertGe(h, 1e13);
+        assertGe(w, 1e13);
+        assertFalse(certified, "old pool quote cannot certify candidate");
+        registry.setTokenConfig(
+            stock,
+            IStockAccountRegistry.TokenConfig(
+                IStockAccountRegistry.TokenStatus.Active,
+                IStockAccountRegistry.PriceSource.Chainlink,
+                candidate,
+                address(1)
+            )
+        );
+        assertFalse(script.checkPool(candidate));
+        registry.setTokenConfig(
+            stock,
+            IStockAccountRegistry.TokenConfig(
+                IStockAccountRegistry.TokenStatus.None,
+                IStockAccountRegistry.PriceSource.PoolTwap,
+                candidate,
+                address(0)
+            )
+        );
+        assertFalse(script.checkPool(candidate));
+        // Local rotation/listing confirmation now uses candidate quotes in both directions.
+        registry.setTokenConfig(
+            stock,
+            IStockAccountRegistry.TokenConfig(
+                IStockAccountRegistry.TokenStatus.Active,
+                IStockAccountRegistry.PriceSource.PoolTwap,
+                candidate,
+                address(0)
+            )
+        );
+        vm.mockCall(
+            CHECKER,
+            abi.encodeWithSignature("getExpectedOut(uint256,address,address)", 1e8, stock, registry.asset()),
+            abi.encode(1e6)
+        );
+        vm.mockCall(
+            CHECKER,
+            abi.encodeWithSignature("getExpectedOut(uint256,address,address)", 1e6, registry.asset(), stock),
+            abi.encode(1e8)
+        );
+        assertTrue(script.checkPool(candidate));
+        _candidate(candidate, 1e10);
+        assertFalse(script.checkPool(candidate), "candidate's own metrics must pass");
+    }
+
+    function test_poolsOverridePreservesCandidateList() public {
+        _settings(1800);
+        _config(IStockAccountRegistry.TokenStatus.Active, IStockAccountRegistry.PriceSource.PoolTwap);
+        script.load(Addresses(BOOK));
+        vm.setEnv("POOLS", string.concat(vm.toString(address(0xF2)), ",", vm.toString(address(0xF3))));
+        address[] memory pools = script.targets();
+        assertEq(pools.length, 2);
+        assertEq(pools[0], address(0xF2));
+        assertEq(pools[1], address(0xF3));
+        vm.setEnv("POOLS", "");
     }
 
     function test_legacyExplicitlyUncertified() public {

@@ -1,5 +1,79 @@
 # PR 129 defensive follow-up verification
 
+## Review round 1 — 2026-12-02
+
+Starting head: `10077936366052d772c4669b682beac48f4da8ca`, existing PR #129,
+branch `ana/moo-1164-stocks-price-checker-must-refuse-a-pooltwap`.
+All repository edits were made in the assigned `feat-129-pool-readiness` worktree.
+
+Changes:
+
+- `script/StockAccountsPoolReadiness.s.sol`: preserve explicit candidate lists and return the
+  candidate pool's own harmonic means. Live certification requires an eligible PoolTwap config
+  pointing to that exact pool. Unlisted, replacement and Chainlink configurations remain pending
+  local listing/rotation confirmation; they cannot borrow an old pool quote.
+- `script/stock-accounts/list-token-check.py`: normal `--recheck` entry point dispatches Chainlink
+  before router/factory, pool, quoter, stock identity or PoolTwap settings checks. Uses actual
+  decimals and checks both live quote directions. RPC errors retain structured revert code/data
+  and a transport classification; missing/null responses and timeouts cannot become reverts.
+- `script/stock-accounts/monitor-pool-liquidity.py`: unavailable quote in either direction yields
+  INCOMPLETE/2; a genuine checker revert yields ALERT/1. Named and unknown reverts remain covered.
+- `multisig/mamo-multisig/023_HardenStockPriceChecker.sol`: production and local rehearsal share
+  `_deployCandidate(bool)`, including construction, address registration and idempotency. Production
+  still brackets construction with broadcast; the test adapter passes false. Native-decimal
+  preflight and all previous guards remain intact.
+- `Makefile`, `docs/STOCK_ACCOUNT_LISTING.md`, `docs/STOCK_ACCOUNTS_VNET_RUNBOOK.md`: scheduler
+  invokes Python directly, preserving JSONL and 0/1/2 statuses. Make target is interactive only.
+  Candidate examples preserve POOLS for grow/check; required capacity is 1981. Cardinality is
+  search size, not initialized-slot count; successful history reads remain mandatory.
+
+Before execution, inspected selected test bodies and reachable setup/helpers: both readiness unit
+suites, all Python test modules, the exact 023 test, proposal build/validate, FPS snapshot/action
+simulation, pinned address/decimal readers and checker/registry pricing paths. Added regressions
+use ordinary synthetic pool/config/RPC fixtures. No manipulation studies, exploit/vulnerability
+reproductions, transaction broadcasts or actual network mutations ran. Rehearsal pool growth,
+checker construction, address registration and Safe execution occurred only in the local fork.
+
+Final commands and actual results:
+
+```bash
+python3 -m unittest discover -s script/stock-accounts -p 'test_*.py' -v
+# 22 passed. Includes Chainlink normal entry point without pool/listing dependencies,
+# structured JSON-RPC errors, missing/null results, timeout, and both quote directions.
+
+forge test --offline --match-contract '^(StockPoolReadinessUnitTest|StockReadinessScriptsUnitTest)$' -j 2 -vv
+# 15 passed, 0 failed, 0 skipped. Includes explicit candidate lists, candidate metrics,
+# mismatched/source/unlisted configurations and local matching configuration quotes.
+
+forge test --offline --match-contract '^StockAccountHardenCheckerTest$' --match-test '^test_hardenStockPriceChecker\(\)$' -j 2 -vv
+# 1 passed, 0 failed, 0 skipped, Base block 61,320,000.
+# Shared candidate creation/registration, repeat-deploy idempotency, one Safe action,
+# unchanged registry parameters and both-direction candidate quotes.
+
+forge build --offline -j 2
+# Exit 0; compilation successful (Solc 0.8.28).
+forge fmt --check
+# Exit 0.
+git diff --check
+# Exit 0.
+python3 -m py_compile script/stock-accounts/list-token-check.py script/stock-accounts/monitor-pool-liquidity.py script/stock-accounts/test_listing_recheck.py script/stock-accounts/test_monitor_pool_liquidity.py
+# Exit 0.
+```
+
+The exact fork command received only BASE_RPC_URL from the existing checkout's `.env` via a Python
+subprocess environment; credentials were neither printed nor copied. Initial Solidity compilation
+failed because the rehearsal adapter overrode a non-virtual `deploy`; adding `virtual` fixed this,
+and subsequent unit/rehearsal/build commands passed. Earlier interim runs passed 21 Python and 14
+Solidity tests; final counts above include added direction/list regressions. Total: **38 tests passed**.
+
+Limits: one pinned local 023 rehearsal, synthetic candidate listing/rotation configuration and RPC
+fixtures; no live-positive hardened checker certification, full historical scans, complete branch
+coverage or production broadcasts claimed. Existing unknown `exclude_lints`, FPS snapshot/revert
+cheatcode deprecations, test override mutability suggestion and repository-wide build lint warnings
+remain. Earlier sections below describe historical runs, not additional tests executed this round.
+GitHub connector required reauthentication; read-only `gh pr view` confirmed the existing open PR
+head before the authorized ordinary fast-forward push. No PR metadata edits or external posts.
+
 ## Native decimals follow-up — 2026-12-02
 
 Starting commit: `2221c44cc4ce33c990c33b7f891d26a39dfbc1f6`, existing PR #129.
@@ -94,7 +168,7 @@ legacy/pre-023 and seven rings are short. No growth/broadcast was requested. Pyt
 pin returned exit **2 / INCOMPLETE**, also correctly refusing to certify the legacy checker.
 
 Window **180 s**, prospective 023 baseline **1,800 s**, history **1,980 s**, required cardinalityNext
-**1,981**. Actual populated cardinality and cardinalityNext matched for all pools:
+**1,981**. Reported cardinality and cardinalityNext matched for all pools:
 
 | Ring size | Pool count |
 |---|---:|
@@ -113,7 +187,7 @@ must rehearse against fresh state immediately before execution. Current pricing 
 `test/StockAccountHardenedFeeHookGas.integration.t.sol`, Base block **64,405,000**, **17 holdings**
 (one whole share each plus 5,000 USDC), all live eligible stock pools, unwarped timestamp. Checker locally
 replaced with the 023 candidate: window **180**, baseline **1,800**, max deviation **2,000 ticks**,
-both liquidity floors **1e11**. Populated rings range **900–5,401**, distribution above. Short rings still
+both liquidity floors **1e11**. Reported ring cardinalities range **900–5,401**, distribution above. Short rings still
 serve real history at this pin; this gas fixture does not certify their future capacity.
 
 | Fee paid in | Cold estimate | Warmed measurement | Actual hook budget |

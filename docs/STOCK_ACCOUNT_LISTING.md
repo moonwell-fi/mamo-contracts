@@ -93,7 +93,7 @@ the app and docs lists gain the token.
 
 ## Continuous read-only monitoring
 
-Run `BASE_RPC_URL=... make stock-pool-monitor` from this checkout (or export the existing RPC setting).
+Run `python3 script/stock-accounts/monitor-pool-liquidity.py` from this checkout with `BASE_RPC_URL` exported.
 For a reproducible snapshot:
 
 ```bash
@@ -106,7 +106,9 @@ JSON lines contain token/pool, checker, block, ring sizes, both harmonic means a
 deviation error names are `ZeroLiquidityInWindow`, `TwapDeviatesFromBaseline`, `LiquidityBelowFloor`;
 `InsufficientObservations` and unknown quote failures also prevent a healthy result. Exit codes: **0** healthy,
 **1** alert, **2** incomplete (RPC/read failure, legacy checker, or no eligible pools). Configure the existing
-operator scheduler to run every minute, capture stdout, and page on nonzero exit; no transactions or
+operator scheduler to invoke Python directly every minute, capture stdout as JSONL, and retain its exit status.
+Do not schedule through `make`: make maps recipe failures to its own exit code (typically 2).
+`make stock-pool-monitor` is interactive convenience only. Page on nonzero Python exit; no transactions or
 notification messages are sent by this tool. A one-minute sample cannot reconstruct every intervening
 failure. Inspect backend quote-revert telemetry alongside these snapshots.
 
@@ -119,3 +121,11 @@ For native B20 tokens (`0xef` code), the Solidity script verifies `decimals()` t
 at the same pinned block, then mocks only that getter inside the local simulation. It does not assume
 8 decimals or replace live code. An unavailable node read fails the pool. Python uses node execution
 directly and needs no simulation stand-in.
+
+`list-token-check.py TOKEN --recheck` dispatches by live registry source. Chainlink rechecks need no
+pool, router factory, quoter, stock bytecode match or hardened PoolTwap getters. They check token/registry
+eligibility, configured feed and both live checker quotes using actual decimals; the checker enforces
+feed and sequencer validity. PoolTwap rechecks retain pool history and liquidity checks.
+
+RPC transport failures, timeouts and missing quote responses mean INCOMPLETE/2, including when only
+one direction fails. A genuine EVM revert means ALERT/1; revert data is retained for named errors.

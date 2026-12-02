@@ -298,9 +298,10 @@ test-all:
 
 .PHONY: stock-checker-harden rewards-distributor-module shell-lint stock-price-checker stock-accounts-setup stock-drop-setup deploy-stock-accounts stock-pool-readiness tenderly-stock-accounts tenderly-stock-accounts-scenarios test test-unit coverage deploy-broadcast usdc-strategy cbbtc-strategy strategy-factory strategy-multicall usdc-price-checker cbbtc-price-checker fee-splitter integration-test mamo-staking mamo-staking-v2 test-all stock-router-swap lp-auto-balancer-v2 lp-v2-setup lp-v2-deploy leveraged-aero-account leveraged-aero-vault leveraged-aero-setup tenderly-harness tenderly-matrix tenderly-price-checker tenderly-mine tenderly-mine-start tenderly-mine-stop tenderly-mine-status tenderly-leveraged-aero-stack tenderly-leveraged-aero-account tenderly-leveraged-aero-withdraw stock-universe-listing stock-accounts-redeploy stock-accounts-repoint stock-fee-hook-gas stock-pool-grow strategy-v2-upgrade v1-usdc-strategy v1-cbbtc-strategy v1-weth-strategy v1-strategy-factory v1-upgrade stock-list-check
 
-# One read-only JSON-lines snapshot. Nonzero means alert or incomplete checks.
+# Interactive convenience only: make maps recipe failures to its own status.
+# Schedulers must invoke Python directly to preserve JSONL and exit codes 0/1/2.
 stock-pool-monitor:
-	python3 script/stock-accounts/monitor-pool-liquidity.py
+	@python3 script/stock-accounts/monitor-pool-liquidity.py $(ARGS)
 
 stock-list-check-unit:
 	python3 -m unittest discover -s script/stock-accounts -p 'test_*.py' -v

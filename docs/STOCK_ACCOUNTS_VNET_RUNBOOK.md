@@ -393,15 +393,17 @@ depeg does not show in its price. The depeg procedure is the guardian halt.
 
 ### Pool readiness
 
-A `PoolTwap` token is only listable once its pool can serve a `twapWindow`-long `observe`, which needs
-enough observation slots in the pool's ring. `script/StockAccountsPoolReadiness.s.sol` does this in two
-named steps:
+A `PoolTwap` candidate needs its own capacity, history, decimals and liquidity checks, followed by
+both-direction quotes under the candidate configuration in a local listing or rotation simulation.
+Use the actual candidate stock/USDC pool (8/6 decimals), not an unrelated cbBTC pool:
 
 ```bash
-make stock-pool-readiness                                  # 1. check, read-only: every PoolTwap pool
-POOLS=0x3F53aFD15909bF5B1c5963b5C0D28123668ce174 make stock-pool-readiness
-make stock-pool-grow                                       # 2. grow the short ones (broadcasts)
+make stock-pool-readiness                                  # live eligible PoolTwap pools
+POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-readiness # candidate metrics; see certification below
+POOLS="${CANDIDATE_STOCK_USDC_POOL:?set candidate stock/USDC pool}" make stock-pool-grow      # separate authorized broadcast operation
 ```
+
+Keep the same `POOLS` override for check and grow; omitting it selects live registry pools.
 
 The check simulates against a Base fork and sends nothing; for a short pool it prints
 `needs growing to N, run make stock-pool-grow`. `stock-pool-grow` runs the same script with `GROW=1`
@@ -416,39 +418,31 @@ from the deployed registry when `STOCK_ACCOUNT_REGISTRY` is in the address book,
 config before that. The live checker supplies baseline, liquidity floor and deviation limit. Legacy checkers
 are explicitly uncertified; prospective 023 targets support preparation only. Live token configuration
 selects eligible pools; bootstrap uses the configured token list. Both liquidity means, decimals, actual
-history and live pricing probes must pass. The run below predates the baseline and the per-second model (its target was 180).
+history and live pricing probes must pass. A quote counts only when the checker's registry config is
+eligible `PoolTwap` and points to the exact probed pool. New listings, rotations and Chainlink routes
+print candidate metrics but remain NOT READY pending configuration confirmation. Confirm the candidate
+pool/source in the local listing or rotation simulation, then obtain both quotes there; an old pool's
+successful quote never certifies a replacement. Bootstrap and legacy settings remain preparation only.
 
-The grow step only sends `increaseObservationCardinalityNext` to a pool whose `observationCardinalityNext`
-is below the target, so a second grow run sends nothing. At block 64,405,000, seven listed pools were below 1,981: TTWOc (900), NFLXc (1,200),
-and MSTRc, MUc, PLTRc, AMDc, ORCLc (1,801). Always read live state; this is a historical inventory. The output below is from that older run:
+The grow step only sends `increaseObservationCardinalityNext` when capacity is short. A second grow
+run sends nothing. For window 180 and baseline 1800, the target is **1981**, not 180 or 1980.
+`cardinality` is the ring's current search size, not a count of initialized observations; expansion can
+include uninitialized slots. `cardinalityNext` is allocated capacity. Neither proves elapsed history:
+`observe([1980,180,0])` must answer and both liquidity means must pass.
 
-```
-twap window: 180 seconds, required cardinality: 180
-AAPLc  0xA3b1E3f9747065e2073722Ff4c9027d3eA4994F0  2048/2048 required 180
-  serves window: yes
-```
+Illustrative capacity output (not evidence of live readiness):
 
-`POOLS` overrides the token list with a comma-separated pool list, which is how the grow path is
-demonstrated without touching a launch pool. The cbBTC/USDC pool at
-`0x3F53aFD15909bF5B1c5963b5C0D28123668ce174` is still at cardinality 1; the check reports it, and the
-grow (here against a fork) grows it:
-
-```
-POOLS  0x3F53aFD15909bF5B1c5963b5C0D28123668ce174  1/1 required 180
-  needs growing to 180, run make stock-pool-grow
-  serves window: yes
-
-POOLS  0x3F53aFD15909bF5B1c5963b5C0D28123668ce174  1/1 required 180      (GROW=1)
-  grown to 1/180
-  serves window: yes
+```text
+POOLS <candidate-stock-USDC-pool> 1/1 required 1981
+  needs growing to 1981, run make stock-pool-grow
+# After a separately authorized grow:
+POOLS <candidate-stock-USDC-pool> 1/1981 required 1981
 ```
 
-`observationCardinality` itself only moves later, when the pool next writes an observation; `next` is
-the slot count the pool has paid for.
 
-The `serves window` line is **information, never a gate**. `observe` can succeed on a ring that has not
-filled yet (a pool with one stale observation extrapolates), and it fails on a freshly grown ring that
-has not accumulated blocks. Only `listToken` decides, through the registry's own probe.
+A successful history read can use extrapolation from older observations; it does not prove every slot
+is initialized. Readiness requires the capacity target and successful history/liquidity probes together.
+The registry's listing/rotation transaction independently enforces priceability for its configured pool.
 
 `vnet-up.sh` runs the readiness script with `GROW=1` against the vnet just before the deploy, so a
 fresh fork has its pools grown before step 8 probes them.
@@ -553,7 +547,7 @@ Three things call it:
   listed token held. Historical 019 measurements (old checker, block 52,650,000) fitted 275k plus 93k
   per held token and 14k per listed token. Those numbers do not establish the hardened checker's budget
   or all possible donated holdings at the current 100-token source cap. `make stock-fee-hook-gas` includes a separate hardened 17-holding fixture
-  at block 64,405,000, populated rings up to 5,401, cold estimates and capped warmed calls that assert
+  at block 64,405,000, reported ring cardinalities up to 5,401, cold estimates and capped warmed calls that assert
   actual fee payment. See [verification results](PR129_DEFENSIVE_VERIFICATION.md). A quiet vnet or a warped fork reads much lower, because every pool's newest
   observation is then older than the TWAP window and `observe` takes its cheap branch.
 - **Withdrawals.** They pay the fee before they pay the owner, so nobody leaves ahead of it. The cash

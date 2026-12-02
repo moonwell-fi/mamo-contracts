@@ -201,9 +201,15 @@ contract StockAccountsPoolReadiness is Script {
         try probeHelper.check(
             address(pool), asset, checker, _twapWindow(), baseline, maxDeviation, floor, legacy
         ) returns (
-            uint256 h, uint256 w
+            uint256 h, uint256 w, bool certified
         ) {
             console.log("  history/window harmonic liquidity", h, w);
+            if (!certified) {
+                ready = false;
+                console.log(
+                    "  CANDIDATE: confirm PoolTwap configuration and quotes in local listing/rotation simulation"
+                );
+            }
             if (h <= uint256(floor) * 2 || w <= uint256(floor) * 2) console.log("  ALERT: liquidity within 2x floor");
         } catch (bytes memory reason) {
             ready = false;
@@ -226,7 +232,7 @@ contract StockPoolProbe is Script {
         uint24 maxDeviation,
         uint128 floor,
         bool legacy
-    ) external returns (uint256, uint256) {
+    ) external returns (uint256, uint256, bool) {
         address[2] memory pair = [ICLPool(pool).token0(), ICLPool(pool).token1()];
         for (uint256 i; i < pair.length; i++) {
             bytes memory code = pair[i].code;
@@ -241,10 +247,19 @@ contract StockPoolProbe is Script {
         address token = t0 == asset ? t1 : t0;
         StockPoolReadiness.requireDecimals(token, asset);
         (uint256 h, uint256 w) = StockPoolReadiness.probe(pool, window, baseline, maxDeviation, floor);
+        bool certified;
         if (checker != address(0) && !legacy) {
+            IStockAccountRegistry r = StockAccountPriceChecker(checker).registry();
+            IStockAccountRegistry.TokenConfig memory cfg = r.tokenConfig(token);
+            if (
+                cfg.pool != pool || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap
+                    || cfg.status == IStockAccountRegistry.TokenStatus.None
+                    || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+            ) return (h, w, false);
             require(StockAccountPriceChecker(checker).getExpectedOut(1e8, token, asset) > 0, "Zero stock quote");
             require(StockAccountPriceChecker(checker).getExpectedOut(1e6, asset, token) > 0, "Zero asset quote");
+            certified = true;
         }
-        return (h, w);
+        return (h, w, certified);
     }
 }

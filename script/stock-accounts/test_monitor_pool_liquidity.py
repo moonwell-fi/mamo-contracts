@@ -25,7 +25,7 @@ class Chain:
         if sig == 'tokenConfig(address)': return abi(1, self.source, 456, 0)
         raise AssertionError(sig)
     def u(self, _, sig, *args):
-        if self.quote_error: raise monitor.listing.RpcError({'data': self.quote_error if isinstance(self.quote_error, str) else '0xdeadbeef'})
+        if self.quote_error: raise monitor.listing.RpcError({'code': 3, 'data': self.quote_error if isinstance(self.quote_error, str) else '0xdeadbeef'})
         return 100
 
 
@@ -65,6 +65,36 @@ class MonitorTests(unittest.TestCase):
             code, rows = self.run_snapshot(chain=Chain(quote_error=selector))
             self.assertEqual(code, 1)
             self.assertIn(name, rows[0]['errors'])
+
+    def test_either_quote_unavailable_is_incomplete(self):
+        for direction in (0, 1):
+            for error in (monitor.listing.RpcError('timeout', transport=True),
+                          TimeoutError('timeout'), ValueError('missing response')):
+                with self.subTest(direction=direction, error=type(error).__name__):
+                    chain = Chain()
+                    calls = iter([error if direction == i else 100 for i in range(2)])
+                    def quote(*_):
+                        value = next(calls)
+                        if isinstance(value, Exception):
+                            raise value
+                        return value
+                    chain.u = quote
+                    code, rows = self.run_snapshot(chain=chain)
+                    self.assertEqual(code, 2)
+                    self.assertEqual(rows[0]['status'], 'INCOMPLETE')
+
+    def test_revert_on_either_quote_is_alert(self):
+        for direction in (0, 1):
+            chain = Chain()
+            calls = iter([direction == i for i in range(2)])
+            def quote(*_):
+                if next(calls):
+                    raise monitor.listing.RpcError({'code': 3, 'data': '0xdeadbeef'})
+                return 100
+            chain.u = quote
+            code, rows = self.run_snapshot(chain=chain)
+            self.assertEqual(code, 1)
+            self.assertEqual(rows[0]['status'], 'ALERT')
 
     def test_legacy_incomplete(self):
         self.assertEqual(self.run_snapshot(settings_error=True)[0], 2)
