@@ -4,10 +4,10 @@ pragma solidity 0.8.28;
 import {Test} from "@forge-std/Test.sol";
 
 import {ERC1967Proxy} from "@contracts/ERC1967Proxy.sol";
-import {IndexedStockAccountStrategyFactory} from "@contracts/IndexedStockAccountStrategyFactory.sol";
 import {MamoStrategyRegistry} from "@contracts/MamoStrategyRegistry.sol";
 import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
 import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
@@ -16,7 +16,7 @@ import {MockERC20} from "@test/MockERC20.sol";
 import {MockGPv2Settlement} from "@test/mocks/MockGPv2Settlement.sol";
 import {MockStockAccountRegistry} from "@test/mocks/MockStockAccountRegistry.sol";
 
-contract IndexedStockAccountStrategyFactoryUnitTest is Test {
+contract StockAccountStrategyFactoryV2UnitTest is Test {
     bytes32 public constant SEPARATOR = keccak256("cow-domain-separator");
 
     MamoStrategyRegistry public registry;
@@ -27,7 +27,7 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
     MockERC20 public aapl;
 
     StockAccountStrategy public implementation;
-    IndexedStockAccountStrategyFactory public factory;
+    StockAccountStrategyFactoryV2 public factory;
 
     address public admin = makeAddr("admin");
     address public backend = makeAddr("backend");
@@ -110,8 +110,8 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
     }
 
     function testConstructorRevertsWithZeroAdmin() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             address(0),
             backend,
             address(registry),
@@ -123,8 +123,8 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
     }
 
     function testConstructorRevertsWithZeroBackend() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             admin,
             address(0),
             address(registry),
@@ -136,43 +136,43 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
     }
 
     function testConstructorRevertsWithZeroMamoStrategyRegistry() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             admin, backend, address(0), address(stockRegistry), address(usdc), address(settlement), strategyTypeId
         );
     }
 
     function testConstructorRevertsWithZeroStockRegistry() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             admin, backend, address(registry), address(0), address(usdc), address(settlement), strategyTypeId
         );
     }
 
     function testConstructorRevertsWithZeroAsset() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             admin, backend, address(registry), address(stockRegistry), address(0), address(settlement), strategyTypeId
         );
     }
 
     function testConstructorRevertsWithZeroSettlement() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
+        new StockAccountStrategyFactoryV2(
             admin, backend, address(registry), address(stockRegistry), address(usdc), address(0), strategyTypeId
         );
     }
 
     function testConstructorRevertsWithZeroStrategyTypeId() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.StrategyTypeIdNotSet.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.StrategyTypeIdNotSet.selector);
+        new StockAccountStrategyFactoryV2(
             admin, backend, address(registry), address(stockRegistry), address(usdc), address(settlement), 0
         );
     }
 
     function testConstructorRevertsWhenTheAssetDiffersFromTheRegistry() public {
-        vm.expectRevert(IndexedStockAccountStrategyFactory.AssetMismatch.selector);
-        new IndexedStockAccountStrategyFactory(
+        vm.expectRevert(StockAccountStrategyFactoryV2.AssetMismatch.selector);
+        new StockAccountStrategyFactoryV2(
             admin,
             backend,
             address(registry),
@@ -248,13 +248,13 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
 
     function testStrangerCannotCreateStrategy() public {
         vm.prank(stranger);
-        vm.expectRevert(IndexedStockAccountStrategyFactory.NotBackendOrUser.selector);
+        vm.expectRevert(StockAccountStrategyFactoryV2.NotBackendOrUser.selector);
         factory.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
     }
 
     function testCannotCreateStrategyForZeroAddress() public {
         vm.prank(backend);
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ZeroAddress.selector);
+        vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
         factory.createStrategyForUser(address(0), _entries(5000, 5000), 0, 0);
     }
 
@@ -265,10 +265,10 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
     }
 
     function testCreationRevertsBeforeAnImplementationIsWhitelisted() public {
-        IndexedStockAccountStrategyFactory unwhitelisted = _factoryFor(strategyTypeId + 1);
+        StockAccountStrategyFactoryV2 unwhitelisted = _factoryFor(strategyTypeId + 1);
 
         vm.prank(backend);
-        vm.expectRevert(IndexedStockAccountStrategyFactory.ImplementationNotWhitelisted.selector);
+        vm.expectRevert(StockAccountStrategyFactoryV2.ImplementationNotWhitelisted.selector);
         unwhitelisted.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
     }
 
@@ -329,15 +329,11 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
         address existing = _create(backend, user, 1);
 
         vm.prank(backend);
-        vm.expectRevert(
-            abi.encodeWithSelector(IndexedStockAccountStrategyFactory.StrategyAlreadyExists.selector, existing)
-        );
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, existing));
         factory.createStrategyForUser(user, _entries(5000, 5000), 0, 1);
 
         vm.prank(user);
-        vm.expectRevert(
-            abi.encodeWithSelector(IndexedStockAccountStrategyFactory.StrategyAlreadyExists.selector, existing)
-        );
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, existing));
         factory.createStrategyForUser(user, _entries(5000, 5000), 0, 1);
     }
 
@@ -345,12 +341,12 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
         uint256 limit = factory.INDEX_LIMIT();
 
         vm.prank(backend);
-        vm.expectRevert(abi.encodeWithSelector(IndexedStockAccountStrategyFactory.IndexOutOfRange.selector, limit));
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, limit));
         factory.createStrategyForUser(user, _entries(5000, 5000), 0, limit);
 
         vm.prank(user);
         vm.expectRevert(
-            abi.encodeWithSelector(IndexedStockAccountStrategyFactory.IndexOutOfRange.selector, type(uint256).max)
+            abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, type(uint256).max)
         );
         factory.createStrategyForUser(user, _entries(5000, 5000), 0, type(uint256).max);
     }
@@ -414,7 +410,7 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
         address otherImplementation = address(new StockAccountStrategy());
         vm.prank(admin);
         uint256 otherTypeId = registry.whitelistImplementation(otherImplementation, 0);
-        IndexedStockAccountStrategyFactory otherFactory = _factoryFor(otherTypeId);
+        StockAccountStrategyFactoryV2 otherFactory = _factoryFor(otherTypeId);
 
         vm.prank(backend);
         address other = otherFactory.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
@@ -425,8 +421,8 @@ contract IndexedStockAccountStrategyFactoryUnitTest is Test {
         assertTrue(registry.isUserStrategy(user, account), "stock account registered");
     }
 
-    function _factoryFor(uint256 typeId) internal returns (IndexedStockAccountStrategyFactory f) {
-        f = new IndexedStockAccountStrategyFactory(
+    function _factoryFor(uint256 typeId) internal returns (StockAccountStrategyFactoryV2 f) {
+        f = new StockAccountStrategyFactoryV2(
             admin, backend, address(registry), address(stockRegistry), address(usdc), address(settlement), typeId
         );
         bytes32 backendRole = registry.BACKEND_ROLE();

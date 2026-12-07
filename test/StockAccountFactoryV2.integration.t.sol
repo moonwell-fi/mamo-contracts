@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-import {DeployIndexedStockAccountFactory} from "../multisig/mamo-multisig/024_DeployIndexedStockAccountFactory.sol";
+import {
+    DeployStockAccountStrategyFactoryV2
+} from "../multisig/mamo-multisig/024_DeployStockAccountStrategyFactoryV2.sol";
 
 import {ERC1967Proxy} from "@contracts/ERC1967Proxy.sol";
-import {IndexedStockAccountStrategyFactory} from "@contracts/IndexedStockAccountStrategyFactory.sol";
 import {MamoStrategyRegistry} from "@contracts/MamoStrategyRegistry.sol";
 import {StockAccountRegistry} from "@contracts/StockAccountRegistry.sol";
 import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
 import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 
 import {Test} from "@forge-std/Test.sol";
 import {console} from "@forge-std/console.sol";
@@ -23,14 +25,14 @@ import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
 /**
- * @title StockAccountIndexedFactoryTest
+ * @title StockAccountFactoryV2Test
  * @notice Base-fork rehearsal of multisig proposal 024 against the live type-7 system: a user who already holds an
- *         account from the previous factory opens two more on the indexed one, and a new account runs its cash
+ *         account from the previous factory opens two more on factory V2, and a new account runs its cash
  *         lifecycle. Self-forked at a pinned block (no --fork-url, same op-revm reason as StockAccountRepointTest).
  * @dev The listed stocks cannot execute in revm (code 0xEF) and valuation reads every one, so setUp etches an
  *      empty ERC20 onto them; accounts here hold cash only.
  */
-contract StockAccountIndexedFactoryTest is Test {
+contract StockAccountFactoryV2Test is Test {
     /// @dev After 020 (61,778,844) and the 12-01 listings; the previous factory still holds BACKEND_ROLE
     uint256 internal constant PINNED_BLOCK = 67_390_000;
 
@@ -39,14 +41,14 @@ contract StockAccountIndexedFactoryTest is Test {
     uint256 internal constant DEPOSIT = 2_000e6;
     uint256 internal constant WITHDRAWAL = 500e6;
 
-    DeployIndexedStockAccountFactory internal proposal;
+    DeployStockAccountStrategyFactoryV2 internal proposal;
     Addresses internal addresses;
     MamoStrategyRegistry internal mamoRegistry;
     StockAccountStrategyFactory internal previous;
 
     address internal usdc;
-    address internal deployer = makeAddr("indexedFactoryDeployer");
-    address internal user = makeAddr("indexedFactoryUser");
+    address internal deployer = makeAddr("factoryV2Deployer");
+    address internal user = makeAddr("factoryV2User");
 
     function setUp() public {
         vm.createSelectFork(vm.envString("BASE_RPC_URL"), PINNED_BLOCK);
@@ -55,7 +57,7 @@ contract StockAccountIndexedFactoryTest is Test {
 
         // Without the factory 024 deploys, so the rehearsal still deploys it once the book records it
         string[] memory deployedBy024 = new string[](1);
-        deployedBy024[0] = "STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED";
+        deployedBy024[0] = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
         addresses = PinnedAddresses.loadWithout(
             "./addresses", "./script/stock-accounts/addresses-rehearsal/024", deployedBy024
         );
@@ -68,12 +70,12 @@ contract StockAccountIndexedFactoryTest is Test {
         previous = StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
         _standInForNodeNativeStocks();
 
-        proposal = new DeployIndexedStockAccountFactory();
+        proposal = new DeployStockAccountStrategyFactoryV2();
         proposal.setPrimaryForkId(vm.activeFork());
         proposal.setAddresses(addresses);
     }
 
-    function test_indexedFactory_secondAccountLifecycle() public {
+    function test_factoryV2_secondAccountLifecycle() public {
         vm.prank(user);
         address legacy = previous.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS);
 
@@ -131,7 +133,7 @@ contract StockAccountIndexedFactoryTest is Test {
     }
 
     function _provePreviousFactoryClosed() internal {
-        address lateUser = makeAddr("indexedFactoryLateUser");
+        address lateUser = makeAddr("factoryV2LateUser");
         bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
 
         vm.prank(lateUser);
@@ -145,7 +147,7 @@ contract StockAccountIndexedFactoryTest is Test {
 
     /// @dev The user already holds `legacy` from the previous factory, which no index of the new one reaches
     function _proveSeveralAccounts(address legacy) internal returns (address second) {
-        IndexedStockAccountStrategyFactory factory = _factory();
+        StockAccountStrategyFactoryV2 factory = _factory();
 
         address first = factory.computeStrategyAddress(user, 0);
         assertTrue(first != legacy, "index 0 is a new address");
@@ -159,7 +161,7 @@ contract StockAccountIndexedFactoryTest is Test {
         assertEq(second, factory.computeStrategyAddress(user, 1), "the queues app opens index 1");
 
         address[] memory held = mamoRegistry.getUserStrategies(user);
-        assertEq(held.length, 3, "the previous account and two indexed ones");
+        assertEq(held.length, 3, "the previous account and two V2 ones");
         address latest = mamoRegistry.latestImplementationById(7);
         for (uint256 i = 0; i < held.length; i++) {
             StockAccountStrategy account = StockAccountStrategy(payable(held[i]));
@@ -169,13 +171,11 @@ contract StockAccountIndexedFactoryTest is Test {
         }
 
         vm.prank(user);
-        vm.expectRevert(
-            abi.encodeWithSelector(IndexedStockAccountStrategyFactory.StrategyAlreadyExists.selector, second)
-        );
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, second));
         factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 1);
 
         vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(IndexedStockAccountStrategyFactory.IndexOutOfRange.selector, 10));
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, 10));
         factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 10);
     }
 
@@ -189,7 +189,7 @@ contract StockAccountIndexedFactoryTest is Test {
         account.deposit(DEPOSIT);
         vm.stopPrank();
         assertEq(legacy.getNAV(), DEPOSIT, "previous account funded");
-        assertEq(account.getNAV(), DEPOSIT, "indexed account funded");
+        assertEq(account.getNAV(), DEPOSIT, "V2 account funded");
 
         uint256 before = IERC20(usdc).balanceOf(user);
         vm.prank(user);
@@ -201,7 +201,7 @@ contract StockAccountIndexedFactoryTest is Test {
         vm.prank(user);
         account.withdrawAllInKind();
         assertEq(IERC20(usdc).balanceOf(user) - before, DEPOSIT, "the rest swept in kind");
-        assertEq(account.getNAV(), 0, "indexed account empty");
+        assertEq(account.getNAV(), 0, "V2 account empty");
         assertEq(legacy.getNAV(), DEPOSIT, "previous account untouched");
     }
 
@@ -218,7 +218,7 @@ contract StockAccountIndexedFactoryTest is Test {
         return new IStockAccountStrategy.BasketEntry[](0);
     }
 
-    function _factory() internal view returns (IndexedStockAccountStrategyFactory) {
-        return IndexedStockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED"));
+    function _factory() internal view returns (StockAccountStrategyFactoryV2) {
+        return StockAccountStrategyFactoryV2(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_V2"));
     }
 }

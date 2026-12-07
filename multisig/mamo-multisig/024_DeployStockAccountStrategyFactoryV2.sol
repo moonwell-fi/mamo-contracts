@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-import {IndexedStockAccountStrategyFactory} from "@contracts/IndexedStockAccountStrategyFactory.sol";
 import {MamoStrategyRegistry} from "@contracts/MamoStrategyRegistry.sol";
 import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 
 import {Addresses} from "@fps/addresses/Addresses.sol";
 import {MultisigProposal} from "@fps/src/proposals/MultisigProposal.sol";
@@ -11,13 +11,13 @@ import {MultisigProposal} from "@fps/src/proposals/MultisigProposal.sol";
 import {StockAccountsConfig} from "@script/StockAccountsConfig.sol";
 
 /**
- * @title DeployIndexedStockAccountFactory
- * @notice Multisig proposal that moves stock account creation to the indexed factory, so a user can hold more than
+ * @title DeployStockAccountStrategyFactoryV2
+ * @notice Multisig proposal that moves stock account creation to StockAccountStrategyFactoryV2, so a user can hold more than
  *         one account: the new factory takes BACKEND_ROLE on the Mamo registry from the previous one, and the queues
  *         app may create on it. Same implementation and type id 7; live accounts are not touched.
  */
-contract DeployIndexedStockAccountFactory is MultisigProposal {
-    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED";
+contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
+    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
     string internal constant PREVIOUS_FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY";
     string internal constant STOCK_REGISTRY_KEY = "STOCK_ACCOUNT_REGISTRY";
 
@@ -55,11 +55,11 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
     }
 
     function name() public pure override returns (string memory) {
-        return "024_DeployIndexedStockAccountFactory";
+        return "024_DeployStockAccountStrategyFactoryV2";
     }
 
     function description() public pure override returns (string memory) {
-        return "Deploy the indexed stock account factory, which lets a user hold more than one stock account, move BACKEND_ROLE on the Mamo registry from the previous stock factory to it, and let the queues app create accounts on it";
+        return "Deploy StockAccountStrategyFactoryV2, which lets a user hold more than one stock account, move BACKEND_ROLE on the Mamo registry from the previous stock factory to it, and let the queues app create accounts on it";
     }
 
     function deploy() public override {
@@ -68,7 +68,7 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
         StockAccountsConfig.DeploymentConfig memory cfg = deployConfig.getConfig();
 
         vm.startBroadcast(addresses.getAddress("DEPLOYER_EOA"));
-        IndexedStockAccountStrategyFactory factory = new IndexedStockAccountStrategyFactory(
+        StockAccountStrategyFactoryV2 factory = new StockAccountStrategyFactoryV2(
             addresses.getAddress(cfg.admin),
             addresses.getAddress(cfg.backend),
             addresses.getAddress("MAMO_STRATEGY_REGISTRY"),
@@ -98,7 +98,7 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
         );
         assertFalse(
             mamoRegistry.hasRole(backendRole, addresses.getAddress(FACTORY_KEY)),
-            "Indexed factory already holds BACKEND_ROLE"
+            "Factory V2 already holds BACKEND_ROLE"
         );
         assertEq(addresses.getAddress(QUEUES_KEY).code.length, 0, "Queues app should be a plain EOA");
 
@@ -110,7 +110,7 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
 
     function build() public override buildModifier(addresses.getAddress("MAMO_MULTISIG")) {
         MamoStrategyRegistry mamoRegistry = _mamoRegistry();
-        IndexedStockAccountStrategyFactory factory = _factory();
+        StockAccountStrategyFactoryV2 factory = _factory();
 
         // Grant before revoke, so the role set never shrinks below index 0
         mamoRegistry.grantRole(mamoRegistry.BACKEND_ROLE(), address(factory));
@@ -134,7 +134,7 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
         MamoStrategyRegistry mamoRegistry = _mamoRegistry();
         bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
 
-        assertTrue(mamoRegistry.hasRole(backendRole, address(_factory())), "Indexed factory should hold BACKEND_ROLE");
+        assertTrue(mamoRegistry.hasRole(backendRole, address(_factory())), "Factory V2 should hold BACKEND_ROLE");
         assertFalse(
             mamoRegistry.hasRole(backendRole, addresses.getAddress(PREVIOUS_FACTORY_KEY)),
             "Previous factory should no longer hold BACKEND_ROLE"
@@ -150,7 +150,7 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
     /// @dev Built from the config, checked against the previous factory: the two must deploy the same accounts
     function _validateFactory() internal view {
         StockAccountsConfig.DeploymentConfig memory cfg = deployConfig.getConfig();
-        IndexedStockAccountStrategyFactory factory = _factory();
+        StockAccountStrategyFactoryV2 factory = _factory();
         StockAccountStrategyFactory previous = StockAccountStrategyFactory(addresses.getAddress(PREVIOUS_FACTORY_KEY));
 
         assertEq(address(factory.mamoStrategyRegistry()), address(previous.mamoStrategyRegistry()), "Registry mismatch");
@@ -169,8 +169,8 @@ contract DeployIndexedStockAccountFactory is MultisigProposal {
         );
     }
 
-    function _factory() internal view returns (IndexedStockAccountStrategyFactory) {
-        return IndexedStockAccountStrategyFactory(addresses.getAddress(FACTORY_KEY));
+    function _factory() internal view returns (StockAccountStrategyFactoryV2) {
+        return StockAccountStrategyFactoryV2(addresses.getAddress(FACTORY_KEY));
     }
 
     function _mamoRegistry() internal view returns (MamoStrategyRegistry) {

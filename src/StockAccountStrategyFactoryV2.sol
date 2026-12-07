@@ -10,11 +10,11 @@ import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 
 /**
- * @title IndexedStockAccountStrategyFactory
+ * @title StockAccountStrategyFactoryV2
  * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, one per user and index,
  *         so a user can hold more than one
  */
-contract IndexedStockAccountStrategyFactory is AccessControl {
+contract StockAccountStrategyFactoryV2 is AccessControl {
     bytes32 public constant BACKEND_ROLE = keccak256("BACKEND_ROLE");
 
     /// @notice Indices run from 0 to INDEX_LIMIT - 1

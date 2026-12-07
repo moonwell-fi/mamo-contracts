@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-import {IndexedStockAccountStrategyFactory} from "@contracts/IndexedStockAccountStrategyFactory.sol";
 import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 import {Script} from "@forge-std/Script.sol";
 import {console} from "@forge-std/console.sol";
 import {Addresses} from "@fps/addresses/Addresses.sol";
@@ -27,7 +27,7 @@ contract StockAccountsSmoke is Script {
     string internal constant REGISTRY_NAME = "STOCK_ACCOUNT_REGISTRY";
     string internal constant PRICE_CHECKER_NAME = "STOCK_ACCOUNT_PRICE_CHECKER";
     string internal constant IMPL_NAME = "STOCK_ACCOUNT_STRATEGY_IMPL";
-    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED";
+    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
 
     function run() external {
         string memory addressesPath = vm.envOr("ADDRESSES_PATH", string("./addresses"));
@@ -38,8 +38,7 @@ contract StockAccountsSmoke is Script {
         address user = vm.envOr("TEST_USER", addresses.getAddress("DEPLOYER_EOA"));
         uint256 depositAmount = vm.envOr("SMOKE_DEPOSIT", uint256(1_000e6));
 
-        IndexedStockAccountStrategyFactory factory =
-            IndexedStockAccountStrategyFactory(addresses.getAddress(FACTORY_NAME));
+        StockAccountStrategyFactoryV2 factory = StockAccountStrategyFactoryV2(addresses.getAddress(FACTORY_NAME));
         IERC20 asset = IERC20(factory.asset());
 
         address priceChecker = addresses.getAddress(PRICE_CHECKER_NAME);
@@ -83,12 +82,9 @@ contract StockAccountsSmoke is Script {
     }
 
     /// @notice Records the deployed addresses and the smoke account so the backend can pick the vnet up
-    function _writeManifest(
-        Addresses addresses,
-        IndexedStockAccountStrategyFactory factory,
-        address user,
-        address account
-    ) internal {
+    function _writeManifest(Addresses addresses, StockAccountStrategyFactoryV2 factory, address user, address account)
+        internal
+    {
         string memory json = "manifest";
 
         vm.serializeString(json, "rpc", vm.envOr("TENDERLY_VNET_RPC_URL", string("")));

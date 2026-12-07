@@ -58,7 +58,7 @@ deployed. The paused v1 system is kept under `STOCK_ACCOUNT_*_DEPRECATED`, which
 5. admin: `MamoStrategyRegistry.whitelistImplementation(impl, strategyTypeId)` — the id comes from the
    deploy config (ids 1-5 are taken on Base and 6 is reserved for the leveraged-Aero account; both
    deploy configs now say **7**, the id proposal 019 redeploys under)
-6. `IndexedStockAccountStrategyFactory(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED`
+6. `StockAccountStrategyFactoryV2(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2`
    (proposal 024; the smoke script and the scenarios create each user's account at index 0)
 7. admin: `MamoStrategyRegistry.grantRole(BACKEND_ROLE, factory)` so the factory can call `addStrategy`;
    then, when the book records a `STOCK_ACCOUNT_STRATEGY_FACTORY`, `revokeRole(BACKEND_ROLE, ...)` on it
@@ -305,8 +305,8 @@ The fork rehearsal is `test/StockAccountRepoint.integration.t.sol` (`make stock-
 
 ## Mainnet: proposal 024
 
-`multisig/mamo-multisig/024_DeployIndexedStockAccountFactory.sol` lets a user hold more than one stock
-account. It deploys `IndexedStockAccountStrategyFactory` as `STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED`: same
+`multisig/mamo-multisig/024_DeployStockAccountStrategyFactoryV2.sol` lets a user hold more than one stock
+account. It deploys `StockAccountStrategyFactoryV2` as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2`: same
 implementation, same type id 7, but each account sits at `(user, index)`, index 0 to 9, rather than one per
 user. Accounts the previous factory created are not touched and stay found through
 `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)`. No index of the new factory points at them, because a
@@ -314,16 +314,17 @@ CREATE2 address depends on the factory that deploys it.
 
 The batch, all from `MAMO_MULTISIG`, in order:
 
-1. `MAMO_STRATEGY_REGISTRY.grantRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED)`
+1. `MAMO_STRATEGY_REGISTRY.grantRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY_V2)`
 2. `MAMO_STRATEGY_REGISTRY.revokeRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY)` (the previous factory)
-3. `STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
+3. `STOCK_ACCOUNT_STRATEGY_FACTORY_V2.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
 
 The constructor gives `STRATEGY_MULTICALL` the factory's `BACKEND_ROLE`, so both factories end with the
-same holders. The fork rehearsal is `test/StockAccountIndexedFactory.integration.t.sol`
-(`make stock-indexed-factory`). The app and the backend switch to the new factory's address and ABI
+same holders. The fork rehearsal is `test/StockAccountFactoryV2.integration.t.sol`
+(`make stock-factory-v2`). The app and the backend switch to the new factory's address and ABI
 (`computeStrategyAddress(user, index)`, `createStrategyForUser(user, entries, cashTargetBps, index)`) when the
 batch executes.
 
+## Configuration
 
 `deploy/stock-accounts/8453_PROD.json` and `deploy/stock-accounts/8453_TESTING.json` hold the registry
 parameters; every address field is an FPS address **name** resolved against `addresses/8453.json`.
