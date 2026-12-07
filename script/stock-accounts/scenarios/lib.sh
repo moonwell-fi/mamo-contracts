@@ -332,15 +332,15 @@ ensure_listed() { # ensure_listed <token> <pool>
     "$1" "(1,0,$2,0x0000000000000000000000000000000000000000)" >/dev/null
 }
 
-create_account() { # create_account <user> <entries-tuple-array> <cash-bps>
+create_account() { # create_account <user> <entries-tuple-array> <cash-bps>; the user's account at index 0
   local acct code
-  acct=$(call "$FACTORY" 'computeStrategyAddress(address)(address)' "$1")
+  acct=$(call "$FACTORY" 'computeStrategyAddress(address,uint256)(address)' "$1" 0)
   # A failed code read is fatal rather than "already created": an empty answer is not "0x", so the
   # creation would be skipped and every later send would go to an address with nothing behind it.
   code=$(cast code "$acct" --rpc-url "$VNET" 2>>"$LOG") || true
   [ -n "$code" ] || { echo "cannot read the code at $acct (see $LOG)" >&2; return 1; }
   if [ "$code" = "0x" ]; then
-    send "$1" "$FACTORY" 'createStrategyForUser(address,(address,uint16)[],uint16)' "$1" "$2" "$3" >/dev/null
+    send "$1" "$FACTORY" 'createStrategyForUser(address,(address,uint16)[],uint16,uint256)' "$1" "$2" "$3" 0 >/dev/null
   fi
   echo "$acct"
 }

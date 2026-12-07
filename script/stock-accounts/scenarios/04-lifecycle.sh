@@ -30,16 +30,16 @@ FEE_TOL_BPS=10
 USER_C=$(actor C)
 fund "$USER_C" "$DEPOSIT"
 
-PREDICTED=$(call "$FACTORY" 'computeStrategyAddress(address)(address)' "$USER_C")
+PREDICTED=$(call "$FACTORY" 'computeStrategyAddress(address,uint256)(address)' "$USER_C" 0)
 # Captured, not compared inline: an empty answer from a failed call is not "0x", so the account would
 # never be created and every check below would run against an address with nothing behind it.
 PREDICTED_CODE=$(cast code "$PREDICTED" --rpc-url "$VNET" 2>>"$LOG") || true
 [ -n "$PREDICTED_CODE" ] || { echo "cannot read the code at $PREDICTED (see $LOG)" >&2; exit 1; }
 if [ "$PREDICTED_CODE" = "0x" ]; then
-  RECEIPT=$(send "$USER_C" "$FACTORY" 'createStrategyForUser(address,(address,uint16)[],uint16)' \
-    "$USER_C" "[($NVDA,5000)]" 5000)
+  RECEIPT=$(send "$USER_C" "$FACTORY" 'createStrategyForUser(address,(address,uint16)[],uint16,uint256)' \
+    "$USER_C" "[($NVDA,5000)]" 5000 0)
   CREATED=0x$(printf '%s' "$RECEIPT" |
-    jq -r --arg t "$(cast keccak 'StrategyCreated(address,address)')" \
+    jq -r --arg t "$(cast keccak 'StrategyCreated(address,address,uint256)')" \
       '[.logs[] | select(.topics[0] == $t) | .topics[2]] | first' | cut -c 27-66)
   assert_eq "created account is the predicted address" "$CREATED" "$PREDICTED"
 fi
