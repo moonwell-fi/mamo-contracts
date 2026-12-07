@@ -53,7 +53,12 @@ contract StockAccountIndexedFactoryTest is Test {
         vm.txGasPrice(0);
         vm.fee(0);
 
-        addresses = PinnedAddresses.load("./addresses");
+        // Without the factory 024 deploys, so the rehearsal still deploys it once the book records it
+        string[] memory deployedBy024 = new string[](1);
+        deployedBy024[0] = "STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED";
+        addresses = PinnedAddresses.loadWithout(
+            "./addresses", "./script/stock-accounts/addresses-rehearsal/024", deployedBy024
+        );
         vm.makePersistent(address(addresses));
         // A nonce-0 throwaway deploys into a CREATE slot the book cannot already record
         addresses.changeAddress("DEPLOYER_EOA", deployer, false);
@@ -84,7 +89,8 @@ contract StockAccountIndexedFactoryTest is Test {
         _proveLifecycle(StockAccountStrategy(payable(legacy)), StockAccountStrategy(payable(second)));
     }
 
-    /// @notice Prints what the Safe signs: the MultiSend payload and each action, in execution order
+    /// @notice Prints the batch in execution order. The factory in it is the rehearsal's own deployment, so this
+    ///         is the shape of what the Safe signs, not the payload: build that once the factory is deployed
     function test_safeCalldata() public {
         proposal.deploy();
         proposal.preBuildMock();
