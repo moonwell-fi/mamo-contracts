@@ -145,20 +145,22 @@ contract StockAccountFactoryV2Test is Test {
         previous.createStrategyForUser(lateUser, _cashOnly(), ALL_CASH_BPS);
     }
 
-    /// @dev The user already holds `legacy` from the previous factory, which no index of the new one reaches
+    /// @dev The user already holds `legacy` from the previous factory, which V2 never predicts
     function _proveSeveralAccounts(address legacy) internal returns (address second) {
         StockAccountStrategyFactoryV2 factory = _factory();
 
-        address first = factory.computeStrategyAddress(user, 0);
-        assertTrue(first != legacy, "index 0 is a new address");
-        assertEq(first.code.length, 0, "nothing at index 0 yet");
+        address first = factory.computeStrategyAddress(user);
+        assertTrue(first != legacy, "V2 predicts a new address");
+        assertEq(first.code.length, 0, "nothing there yet");
 
         vm.prank(user);
-        assertEq(factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 0), first, "user opens index 0");
+        assertEq(factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS), first, "user opens a V2 account");
 
+        address predicted = factory.computeStrategyAddress(user);
         vm.prank(addresses.getAddress("MAMO_BACKEND"));
-        second = factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 1);
-        assertEq(second, factory.computeStrategyAddress(user, 1), "the queues app opens index 1");
+        second = factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS);
+        assertEq(second, predicted, "the queues app opens another");
+        assertEq(factory.strategiesCreated(user), 2, "two created on V2");
 
         address[] memory held = mamoRegistry.getUserStrategies(user);
         assertEq(held.length, 3, "the previous account and two V2 ones");
@@ -169,14 +171,6 @@ contract StockAccountFactoryV2Test is Test {
             assertEq(account.strategyTypeId(), 7, "type id 7");
             assertEq(ERC1967Proxy(payable(held[i])).getImplementation(), latest, "on the live implementation");
         }
-
-        vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, second));
-        factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 1);
-
-        vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, 10));
-        factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 10);
     }
 
     /// @dev Two accounts of one user, funded side by side; emptying one leaves the other as it was

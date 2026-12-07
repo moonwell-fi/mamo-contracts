@@ -11,15 +11,10 @@ import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 
 /**
  * @title StockAccountStrategyFactoryV2
- * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, one per user and index,
- *         so a user can hold more than one
+ * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, any number per user
  */
 contract StockAccountStrategyFactoryV2 is AccessControl {
     bytes32 public constant BACKEND_ROLE = keccak256("BACKEND_ROLE");
-
-    /// @notice Indices run from 0 to INDEX_LIMIT - 1
-    /// @dev Bounds creation per user and implementation, not the accounts a user holds
-    uint256 public constant INDEX_LIMIT = 10;
 
     IMamoStrategyRegistry public immutable mamoStrategyRegistry;
     address public immutable stockRegistry;
@@ -27,15 +22,16 @@ contract StockAccountStrategyFactoryV2 is AccessControl {
     address public immutable cowSettlement;
     uint256 public immutable strategyTypeId;
 
-    event StrategyCreated(address indexed user, address indexed strategy, uint256 index);
+    /// @notice How many accounts this factory has created for a user; the next one is salted with this count
+    mapping(address user => uint256) public strategiesCreated;
+
+    event StrategyCreated(address indexed user, address indexed strategy);
 
     error ZeroAddress();
     error StrategyTypeIdNotSet();
     error NotBackendOrUser();
-    error StrategyAlreadyExists(address strategy);
     error AssetMismatch();
     error ImplementationNotWhitelisted();
-    error IndexOutOfRange(uint256 index);
 
     /**
      * @param admin Address to grant the DEFAULT_ADMIN_ROLE to
@@ -79,39 +75,32 @@ contract StockAccountStrategyFactoryV2 is AccessControl {
         return mamoStrategyRegistry.latestImplementationById(strategyTypeId);
     }
 
-    /// @notice Returns the address at which a user's account at `index` is or would be deployed
-    function computeStrategyAddress(address user, uint256 index) public view returns (address) {
-        return Create2.computeAddress(_salt(user, index), keccak256(_proxyBytecode(strategyImplementation())));
+    /// @notice Returns the address at which the next account of a given user would be deployed
+    function computeStrategyAddress(address user) public view returns (address) {
+        return Create2.computeAddress(
+            _salt(user, strategiesCreated[user]), keccak256(_proxyBytecode(strategyImplementation()))
+        );
     }
 
     /**
-     * @notice Deploys and registers an account of a user, callable by the backend or the user
+     * @notice Deploys and registers a new account of a user, callable by the backend or the user
      * @param user The address that will own the account
      * @param entries The initial target basket
      * @param cashTargetBps The share of the account targeted to stay in the asset, in basis points
-     * @param index Which of the user's accounts to create, below INDEX_LIMIT
      * @return strategy The address of the newly created account
      */
     function createStrategyForUser(
         address user,
         IStockAccountStrategy.BasketEntry[] calldata entries,
-        uint16 cashTargetBps,
-        uint256 index
+        uint16 cashTargetBps
     ) external returns (address strategy) {
         if (user == address(0)) revert ZeroAddress();
         if (!hasRole(BACKEND_ROLE, msg.sender) && msg.sender != user) revert NotBackendOrUser();
-        if (index >= INDEX_LIMIT) revert IndexOutOfRange(index);
 
         address implementation = strategyImplementation();
         if (implementation == address(0)) revert ImplementationNotWhitelisted();
 
-        bytes32 salt = _salt(user, index);
-        bytes memory bytecode = _proxyBytecode(implementation);
-
-        address predicted = Create2.computeAddress(salt, keccak256(bytecode));
-        if (predicted.code.length != 0) revert StrategyAlreadyExists(predicted);
-
-        strategy = Create2.deploy(0, salt, bytecode);
+        strategy = Create2.deploy(0, _salt(user, strategiesCreated[user]++), _proxyBytecode(implementation));
 
         StockAccountStrategy(payable(strategy))
             .initialize(
@@ -129,7 +118,7 @@ contract StockAccountStrategyFactoryV2 is AccessControl {
 
         mamoStrategyRegistry.addStrategy(user, strategy);
 
-        emit StrategyCreated(user, strategy, index);
+        emit StrategyCreated(user, strategy);
     }
 
     function _salt(address user, uint256 index) private pure returns (bytes32) {

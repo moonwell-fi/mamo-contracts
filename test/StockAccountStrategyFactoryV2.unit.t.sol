@@ -38,7 +38,7 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
 
     uint256 public strategyTypeId;
 
-    event StrategyCreated(address indexed user, address indexed strategy, uint256 index);
+    event StrategyCreated(address indexed user, address indexed strategy);
 
     function setUp() public {
         registry = new MamoStrategyRegistry(admin, backend, guardian);
@@ -86,9 +86,9 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         entries[1] = IStockAccountStrategy.BasketEntry({token: address(aapl), targetBps: bpsB});
     }
 
-    function _create(address caller, address owner, uint256 index) internal returns (address) {
+    function _create(address caller, address owner) internal returns (address) {
         vm.prank(caller);
-        return factory.createStrategyForUser(owner, _entries(5000, 5000), 0, index);
+        return factory.createStrategyForUser(owner, _entries(5000, 5000), 0);
     }
 
     // ─── constructor ─────────────────────────────────────────────────────────────────────────────
@@ -100,7 +100,6 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         assertEq(factory.cowSettlement(), address(settlement), "settlement");
         assertEq(factory.strategyImplementation(), address(implementation), "implementation");
         assertEq(factory.strategyTypeId(), strategyTypeId, "strategy type id");
-        assertEq(factory.INDEX_LIMIT(), 10, "index limit");
     }
 
     function testConstructorGrantsRoles() public view {
@@ -186,29 +185,39 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
     // ─── addresses ───────────────────────────────────────────────────────────────────────────────
 
     /// @dev Pinned across another user's deployment: the view compared to itself holds of any implementation
-    function testComputeStrategyAddressIsDeterministicPerUserAndIndex() public {
-        address predicted = factory.computeStrategyAddress(user, 0);
-        address second = factory.computeStrategyAddress(user, 1);
-        assertTrue(predicted != second, "per index");
-        assertTrue(predicted != factory.computeStrategyAddress(stranger, 0), "per user");
-        assertTrue(second != factory.computeStrategyAddress(stranger, 1), "per user at the same index");
+    function testComputeStrategyAddressIsDeterministicPerUser() public {
+        address predicted = factory.computeStrategyAddress(user);
+        assertTrue(predicted != factory.computeStrategyAddress(stranger), "per user");
 
-        _create(backend, stranger, 0);
+        _create(backend, stranger);
 
-        assertEq(factory.computeStrategyAddress(user, 0), predicted, "stable");
-        assertEq(factory.computeStrategyAddress(user, 1), second, "stable at index 1");
+        assertEq(factory.computeStrategyAddress(user), predicted, "stable");
+    }
+
+    function testComputeStrategyAddressMovesToTheNextAccount() public {
+        address first = factory.computeStrategyAddress(user);
+
+        assertEq(_create(backend, user), first, "first account at the prediction");
+        assertEq(factory.strategiesCreated(user), 1, "one created");
+
+        address second = factory.computeStrategyAddress(user);
+        assertTrue(second != first, "the prediction moves on");
+        assertEq(second.code.length, 0, "nothing at the next address yet");
+        assertEq(_create(user, user), second, "second account at the new prediction");
+        assertEq(factory.strategiesCreated(user), 2, "two created");
+        assertEq(factory.strategiesCreated(stranger), 0, "counted per user");
     }
 
     // ─── creation ────────────────────────────────────────────────────────────────────────────────
 
     function testBackendCreatesStrategyForUser() public {
-        address predicted = factory.computeStrategyAddress(user, 0);
+        address predicted = factory.computeStrategyAddress(user);
 
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit StrategyCreated(user, predicted, 0);
+        vm.expectEmit(true, true, false, false, address(factory));
+        emit StrategyCreated(user, predicted);
 
         vm.prank(backend);
-        address strategy = factory.createStrategyForUser(user, _entries(6000, 3000), 1000, 0);
+        address strategy = factory.createStrategyForUser(user, _entries(6000, 3000), 1000);
 
         assertEq(strategy, predicted, "deployed at computed address");
 
@@ -239,9 +248,10 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
     }
 
     function testUserCreatesStrategyForSelf() public {
-        address strategy = _create(user, user, 0);
+        address predicted = factory.computeStrategyAddress(user);
+        address strategy = _create(user, user);
 
-        assertEq(strategy, factory.computeStrategyAddress(user, 0), "deployed at computed address");
+        assertEq(strategy, predicted, "deployed at computed address");
         assertEq(StockAccountStrategy(payable(strategy)).owner(), user, "owner");
         assertTrue(registry.isUserStrategy(user, strategy), "registered for user");
     }
@@ -249,19 +259,21 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
     function testStrangerCannotCreateStrategy() public {
         vm.prank(stranger);
         vm.expectRevert(StockAccountStrategyFactoryV2.NotBackendOrUser.selector);
-        factory.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
+        factory.createStrategyForUser(user, _entries(5000, 5000), 0);
     }
 
     function testCannotCreateStrategyForZeroAddress() public {
         vm.prank(backend);
         vm.expectRevert(StockAccountStrategyFactoryV2.ZeroAddress.selector);
-        factory.createStrategyForUser(address(0), _entries(5000, 5000), 0, 0);
+        factory.createStrategyForUser(address(0), _entries(5000, 5000), 0);
     }
 
-    function testInvalidBasketReverts() public {
+    function testInvalidBasketRevertsWithoutCounting() public {
         vm.prank(backend);
         vm.expectRevert(abi.encodeWithSelector(IStockAccountStrategy.WeightsMustTotal.selector, 9000));
-        factory.createStrategyForUser(user, _entries(5000, 4000), 0, 0);
+        factory.createStrategyForUser(user, _entries(5000, 4000), 0);
+
+        assertEq(factory.strategiesCreated(user), 0, "a failed creation is not counted");
     }
 
     function testCreationRevertsBeforeAnImplementationIsWhitelisted() public {
@@ -269,23 +281,24 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
 
         vm.prank(backend);
         vm.expectRevert(StockAccountStrategyFactoryV2.ImplementationNotWhitelisted.selector);
-        unwhitelisted.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
+        unwhitelisted.createStrategyForUser(user, _entries(5000, 5000), 0);
     }
 
     function testCreationUsesTheLatestImplementation() public {
-        address oldAccount = _create(backend, stranger, 0);
+        address oldAccount = _create(backend, stranger);
 
-        address predictedBefore = factory.computeStrategyAddress(user, 0);
+        address predictedBefore = factory.computeStrategyAddress(user);
         StockAccountStrategy newer = new StockAccountStrategy();
         vm.prank(admin);
         registry.whitelistImplementation(address(newer), strategyTypeId);
 
         assertEq(factory.strategyImplementation(), address(newer), "factory follows the registry");
-        assertTrue(factory.computeStrategyAddress(user, 0) != predictedBefore, "prediction tracks the implementation");
+        assertTrue(factory.computeStrategyAddress(user) != predictedBefore, "prediction tracks the implementation");
 
-        address account = _create(backend, user, 0);
+        address predicted = factory.computeStrategyAddress(user);
+        address account = _create(backend, user);
 
-        assertEq(account, factory.computeStrategyAddress(user, 0), "deployed at computed address");
+        assertEq(account, predicted, "deployed at computed address");
         assertEq(ERC1967Proxy(payable(account)).getImplementation(), address(newer), "runs the newer code");
         assertEq(registry.implementationToId(address(newer)), strategyTypeId, "same type id");
         assertEq(ERC1967Proxy(payable(oldAccount)).getImplementation(), address(implementation), "old account kept");
@@ -295,17 +308,12 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
     // ─── more than one account ───────────────────────────────────────────────────────────────────
 
     function testUserHoldsSeveralAccounts() public {
-        address first = _create(backend, user, 0);
+        address first = _create(backend, user);
+        address second = _create(user, user);
+        address third = _create(backend, user);
 
-        vm.expectEmit(true, true, false, true, address(factory));
-        emit StrategyCreated(user, factory.computeStrategyAddress(user, 1), 1);
-        address second = _create(user, user, 1);
-
-        address last = _create(backend, user, factory.INDEX_LIMIT() - 1);
-
-        assertTrue(first != second && second != last && first != last, "distinct accounts");
-        assertEq(second, factory.computeStrategyAddress(user, 1), "second at its computed address");
-        assertEq(last, factory.computeStrategyAddress(user, 9), "last at its computed address");
+        assertTrue(first != second && second != third && first != third, "distinct accounts");
+        assertEq(factory.strategiesCreated(user), 3, "three created");
 
         address[] memory held = registry.getUserStrategies(user);
         assertEq(held.length, 3, "three accounts registered");
@@ -315,49 +323,13 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         }
     }
 
-    function testIndicesNeedNotBeUsedInOrder() public {
-        address skipped = factory.computeStrategyAddress(user, 0);
-
-        address third = _create(backend, user, 2);
-
-        assertEq(third, factory.computeStrategyAddress(user, 2), "deployed at index 2");
-        assertEq(skipped.code.length, 0, "index 0 still free");
-        assertEq(_create(backend, user, 0), skipped, "index 0 created afterwards");
-    }
-
-    function testCannotCreateTheSameIndexTwice() public {
-        address existing = _create(backend, user, 1);
-
-        vm.prank(backend);
-        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, existing));
-        factory.createStrategyForUser(user, _entries(5000, 5000), 0, 1);
-
-        vm.prank(user);
-        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyAlreadyExists.selector, existing));
-        factory.createStrategyForUser(user, _entries(5000, 5000), 0, 1);
-    }
-
-    function testIndexAtTheLimitReverts() public {
-        uint256 limit = factory.INDEX_LIMIT();
-
-        vm.prank(backend);
-        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, limit));
-        factory.createStrategyForUser(user, _entries(5000, 5000), 0, limit);
-
-        vm.prank(user);
-        vm.expectRevert(
-            abi.encodeWithSelector(StockAccountStrategyFactoryV2.IndexOutOfRange.selector, type(uint256).max)
-        );
-        factory.createStrategyForUser(user, _entries(5000, 5000), 0, type(uint256).max);
-    }
-
-    /// @dev Halborn H19 refused this; the new owner now opens its own index 0 next to the one it received
+    /// @dev Halborn H19 refused this, reopened by design: the new owner opens its own next to the one it received
     function testTransferredAccountDoesNotBlockTheNewOwner() public {
-        address account = _create(user, user, 0);
+        address account = _create(user, user);
         vm.prank(user);
         StockAccountStrategy(payable(account)).transferOwnership(stranger);
 
-        address own = _create(stranger, stranger, 0);
+        address own = _create(stranger, stranger);
 
         assertTrue(own != account, "a second account");
         assertTrue(registry.isUserStrategy(stranger, account), "received account kept");
@@ -365,23 +337,23 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         assertFalse(registry.isUserStrategy(user, account), "left the previous owner");
     }
 
-    /// @dev Halborn H19 refused this; a new implementation moves every address, so index 0 is free again
-    function testExistingAccountOnAnOlderImplementationDoesNotBlockIndexZero() public {
-        address account = _create(backend, user, 0);
+    /// @dev Halborn H19 refused this, reopened by design
+    function testExistingAccountOnAnOlderImplementationDoesNotBlockAnother() public {
+        address account = _create(backend, user);
 
         address newer = address(new StockAccountStrategy());
         vm.prank(admin);
         registry.whitelistImplementation(newer, strategyTypeId);
 
-        address next = _create(backend, user, 0);
+        address next = _create(backend, user);
 
-        assertTrue(next != account, "a second account at index 0");
+        assertTrue(next != account, "a second account");
         assertEq(ERC1967Proxy(payable(next)).getImplementation(), newer, "on the newer implementation");
         assertEq(registry.getUserStrategies(user).length, 2, "both registered");
     }
 
-    /// @dev CREATE2 hashes the deployer in, so no index of this factory reaches the previous factory's account
-    function testAccountFromThePreviousFactoryIsNotAtIndexZero() public {
+    /// @dev CREATE2 hashes the deployer in, so V2 never predicts or collides with the previous factory's account
+    function testAccountFromThePreviousFactoryDoesNotBlockCreation() public {
         StockAccountStrategyFactory previous = new StockAccountStrategyFactory(
             admin,
             backend,
@@ -398,9 +370,9 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         vm.prank(user);
         address legacy = previous.createStrategyForUser(user, _entries(5000, 5000), 0);
 
-        assertTrue(factory.computeStrategyAddress(user, 0) != legacy, "index 0 is a new address");
+        assertTrue(factory.computeStrategyAddress(user) != legacy, "V2 predicts a new address");
 
-        address account = _create(user, user, 0);
+        address account = _create(user, user);
 
         assertTrue(account != legacy, "a second account");
         assertEq(registry.getUserStrategies(user).length, 2, "both registered");
@@ -413,9 +385,9 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         StockAccountStrategyFactoryV2 otherFactory = _factoryFor(otherTypeId);
 
         vm.prank(backend);
-        address other = otherFactory.createStrategyForUser(user, _entries(5000, 5000), 0, 0);
+        address other = otherFactory.createStrategyForUser(user, _entries(5000, 5000), 0);
 
-        address account = _create(backend, user, 0);
+        address account = _create(backend, user);
 
         assertTrue(registry.isUserStrategy(user, other), "other type kept");
         assertTrue(registry.isUserStrategy(user, account), "stock account registered");

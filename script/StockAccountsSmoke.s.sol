@@ -15,7 +15,7 @@ import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
 
 /**
  * @title StockAccountsSmoke
- * @notice Creates one all-cash stock account (index 0) against a deployed system, deposits USDC and checks the NAV
+ * @notice Creates one all-cash stock account against a deployed system, deposits USDC and checks the NAV
  * @dev Env: ADDRESSES_PATH (default ./addresses), TEST_USER (default DEPLOYER_EOA),
  *      SMOKE_DEPOSIT (default 1000e6), TENDERLY_VNET_RPC_URL (recorded in the manifest)
  */
@@ -45,14 +45,14 @@ contract StockAccountsSmoke is Script {
         address wired = address(IStockAccountRegistry(addresses.getAddress(REGISTRY_NAME)).priceChecker());
         require(wired == priceChecker, "Stock registry does not point at STOCK_ACCOUNT_PRICE_CHECKER");
 
-        address account = factory.computeStrategyAddress(user, 0);
+        address account = factory.computeStrategyAddress(user);
         bool created = account.code.length == 0;
 
         if (created) {
             IStockAccountStrategy.BasketEntry[] memory entries = new IStockAccountStrategy.BasketEntry[](0);
 
             vm.startBroadcast(user);
-            factory.createStrategyForUser(user, entries, 10_000, 0);
+            factory.createStrategyForUser(user, entries, 10_000);
             vm.stopBroadcast();
 
             console.log("account created at %s", account);

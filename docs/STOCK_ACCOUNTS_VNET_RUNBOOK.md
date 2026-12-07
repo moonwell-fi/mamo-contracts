@@ -58,8 +58,7 @@ deployed. The paused v1 system is kept under `STOCK_ACCOUNT_*_DEPRECATED`, which
 5. admin: `MamoStrategyRegistry.whitelistImplementation(impl, strategyTypeId)` — the id comes from the
    deploy config (ids 1-5 are taken on Base and 6 is reserved for the leveraged-Aero account; both
    deploy configs now say **7**, the id proposal 019 redeploys under)
-6. `StockAccountStrategyFactoryV2(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2`
-   (proposal 024; the smoke script and the scenarios create each user's account at index 0)
+6. `StockAccountStrategyFactoryV2(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2` (proposal 024)
 7. admin: `MamoStrategyRegistry.grantRole(BACKEND_ROLE, factory)` so the factory can call `addStrategy`;
    then, when the book records a `STOCK_ACCOUNT_STRATEGY_FACTORY`, `revokeRole(BACKEND_ROLE, ...)` on it
    (7b). A vnet strips every `STOCK_ACCOUNT_*` key, so 7b is skipped there
@@ -307,10 +306,11 @@ The fork rehearsal is `test/StockAccountRepoint.integration.t.sol` (`make stock-
 
 `multisig/mamo-multisig/024_DeployStockAccountStrategyFactoryV2.sol` lets a user hold more than one stock
 account. It deploys `StockAccountStrategyFactoryV2` as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2`: same
-implementation, same type id 7, but each account sits at `(user, index)`, index 0 to 9, rather than one per
-user. Accounts the previous factory created are not touched and stay found through
-`MAMO_STRATEGY_REGISTRY.getUserStrategies(user)`. No index of the new factory points at them, because a
-CREATE2 address depends on the factory that deploys it.
+implementation, same type id 7 and same functions, but every `createStrategyForUser` opens a new account. The
+factory counts each user's accounts and salts the next one with that count, so `computeStrategyAddress(user)`
+returns where the user's next account will go. Accounts the previous factory created are not touched and stay
+found through `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)`; V2 never predicts them, because a CREATE2
+address depends on the factory that deploys it.
 
 The batch, all from `MAMO_MULTISIG`, in order:
 
@@ -320,9 +320,9 @@ The batch, all from `MAMO_MULTISIG`, in order:
 
 The constructor gives `STRATEGY_MULTICALL` the factory's `BACKEND_ROLE`, so both factories end with the
 same holders. The fork rehearsal is `test/StockAccountFactoryV2.integration.t.sol`
-(`make stock-factory-v2`). The app and the backend switch to the new factory's address and ABI
-(`computeStrategyAddress(user, index)`, `createStrategyForUser(user, entries, cashTargetBps, index)`) when the
-batch executes.
+(`make stock-factory-v2`). The app and the backend switch to the new factory's address when the batch
+executes. The calls stay the same, but `computeStrategyAddress(user)` now names the next account rather than
+the existing one, and creating again no longer reverts with `StrategyAlreadyExists`.
 
 ## Configuration
 
