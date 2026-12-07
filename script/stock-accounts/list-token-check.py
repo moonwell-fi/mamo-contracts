@@ -17,8 +17,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 MIN_TICK, MAX_TICK = -887272, 887272
 TOPIC_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
@@ -27,6 +29,7 @@ TOPIC_BURN = "0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c
 TOPIC_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 ZERO = "0x0000000000000000000000000000000000000000"
 ZERO_WORD = "0x" + "0" * 64
+MINT_SETTLE = 100_000  # blocks scanned below a token's newest mint before the mint guard stops looking for more (~5.5 h on Base)
 SAFE_TX_BUILDER_VERSION = "1.18.0"
 MULTISIG_BOOK_NAME = "MAMO_MULTISIG"
 
@@ -36,6 +39,7 @@ class Rpc:
     def __init__(self, url):
         self.url = url
         self.calls = 0
+        self._lock = threading.Lock()
 
     def __call__(self, method, params, tries=5):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
@@ -47,7 +51,8 @@ class Rpc:
                     "Content-Type": "application/json", "User-Agent": "mamo-list-token-check/1.0"})
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     out = json.load(resp)
-                self.calls += 1
+                with self._lock:
+                    self.calls += 1
                 if "error" in out:
                     raise RpcError(out["error"])
                 return out["result"]
@@ -133,6 +138,7 @@ class Chain:
         self.rpc = rpc
         self.tag = block_tag
         self.chunk = 1000
+        self.workers = 16
 
     def call(self, to, sig, *args, frm=None, block=None):
         tx = {"to": to, "data": calldata(sig, *args)}
@@ -162,47 +168,55 @@ class Chain:
         return int(self.block(n)["timestamp"], 16)
 
     def logs(self, address, frm, to, topics=None, chunk=None):
-        """Chunked eth_getLogs. Never silently drops a range.
-        `chunk` is the ceiling (see --chunk). A range refusal halves the ceiling at once, with no backoff, so a
-        ceiling above the RPC's cap settles under it. A transient failure is retried with backoff, halving the
-        span every second failure, and gives up after six in a row."""
+        """Chunked eth_getLogs with `self.workers` calls in flight. Never silently drops a range.
+        `chunk` is the window per call (see --chunk). A range refusal splits the window in two, with no backoff,
+        and the size that fit becomes the next scan's window, so a ceiling above the RPC's cap settles under it.
+        A transient failure is retried with backoff, splitting the window every second failure, and gives up
+        after six in a row."""
         cap = chunk or self.chunk
-        chunk = cap
+        base = {"address": address}
+        if topics:
+            base["topics"] = topics
+
+        def fetch(b, e):
+            fails = 0
+            while True:
+                try:
+                    return self.rpc("eth_getLogs", [dict(base, fromBlock=hex(b), toBlock=hex(e))], tries=1)
+                except RpcError as err:
+                    span = e - b + 1
+                    if is_range_error(err):
+                        if span < 50:
+                            raise
+                        self.chunk = min(self.chunk, span // 2)
+                    else:
+                        fails += 1
+                        if fails >= 6:
+                            raise
+                        time.sleep(1.5 * fails)
+                        if fails % 2 or span < 100:
+                            continue
+                    mid = (b + e) // 2
+                    return fetch(b, mid) + fetch(mid + 1, e)
+
+        windows = [(b, min(to, b + cap - 1)) for b in range(frm, to + 1, cap)]
         out = []
-        b = frm
-        fails = 0
-        while b <= to:
-            e = min(to, b + chunk - 1)
-            f = {"address": address, "fromBlock": hex(b), "toBlock": hex(e)}
-            if topics:
-                f["topics"] = topics
-            try:
-                out += self.rpc("eth_getLogs", [f], tries=1)
-                b = e + 1
-                fails = 0
-                chunk = min(cap, chunk * 2)
-            except RpcError as err:
-                if is_range_error(err):
-                    cap = chunk = chunk // 2
-                    if chunk < 50:
-                        raise
-                    continue
-                fails += 1
-                if fails >= 6:
-                    raise
-                time.sleep(1.5 * fails)
-                if fails % 2 == 0 and chunk >= 100:
-                    chunk //= 2
+        with ThreadPoolExecutor(max_workers=max(1, self.workers)) as ex:
+            for part in ex.map(lambda w: fetch(*w), windows):
+                out += part
         out.sort(key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16)))
         return out
 
-    def recent_logs(self, address, topics, want, floor, to):
-        """The newest `want` matching logs, scanning backwards from `to` and stopping at `floor`.
-        Returns (logs, blocks scanned)."""
+    def recent_logs(self, address, topics, want, floor, to, settle=None):
+        """The newest matching logs, scanning backwards from `to`. Stops at `want` of them, at `floor`, or once
+        the scan is `settle` blocks below the newest one found (a sparse emitter is not scanned to its floor
+        for the sake of a round number). Returns (logs, blocks scanned)."""
         out = []
         e = to
-        step = self.chunk * 20
+        step = self.chunk * max(20, 2 * self.workers)
         while e >= floor and len(out) < want:
+            if out and settle is not None and int(out[-1]["blockNumber"], 16) - e > settle:
+                break
             b = max(floor, e - step + 1)
             out = self.logs(address, b, e, topics) + out
             e = b - 1
@@ -282,6 +296,8 @@ def main():
     ap.add_argument("--clips", default="1000,10000,25000,50000,100000", help="USDC clip sizes for the impact table")
     ap.add_argument("--chunk", type=int, default=1000,
                     help="eth_getLogs block span per call (default 1000: rpc.moonwell.fi answers that in 0.3 s, refuses above 2000)")
+    ap.add_argument("--workers", type=int, default=16,
+                    help="eth_getLogs calls in flight (default 16: the RPC answers each in 0.3 s regardless, so the scan scales with this)")
     args = ap.parse_args()
 
     url = os.environ.get("BASE_RPC_URL")
@@ -296,6 +312,7 @@ def main():
     head = args.to_block or int(rpc("eth_blockNumber", []), 16)
     ch = Chain(rpc, hex(head))
     ch.chunk = args.chunk
+    ch.workers = args.workers
     rep = Report()
     book = {e["name"]: e["addr"] for e in json.load(open(args.addresses))}
     for name in ("STOCK_ACCOUNT_REGISTRY", MULTISIG_BOOK_NAME, "AERODROME_SLIPSTREAM_V3_METAQUOTER"):
@@ -361,9 +378,10 @@ def main():
     if ref:
         try:
             # Only the newest mints are inspected (the issuer's key and mint contract do not change), scanning
-            # backwards so a long-lived token does not cost its whole history in eth_getLogs calls.
-            mints, scanned = ch.recent_logs(token, [TOPIC_TRANSFER, ZERO_WORD], 5, ch.creation_block(token, head), head)
-            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, ch.creation_block(ref, head), head)
+            # backwards and settling MINT_SETTLE blocks below the newest one: a token minted every few days
+            # would otherwise cost millions of blocks of eth_getLogs calls for the sake of five samples.
+            mints, scanned = ch.recent_logs(token, [TOPIC_TRANSFER, ZERO_WORD], 5, ch.creation_block(token, head), head, MINT_SETTLE)
+            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, ch.creation_block(ref, head), head, MINT_SETTLE)
             senders = set()
             targets = set()
             for lg in mints[-5:]:
