@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: BUSL-1.1
+pragma solidity 0.8.28;
+
+import {DeployIndexedStockAccountFactory} from "../multisig/mamo-multisig/024_DeployIndexedStockAccountFactory.sol";
+
+import {ERC1967Proxy} from "@contracts/ERC1967Proxy.sol";
+import {IndexedStockAccountStrategyFactory} from "@contracts/IndexedStockAccountStrategyFactory.sol";
+import {MamoStrategyRegistry} from "@contracts/MamoStrategyRegistry.sol";
+import {StockAccountRegistry} from "@contracts/StockAccountRegistry.sol";
+import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
+import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+
+import {Test} from "@forge-std/Test.sol";
+import {console} from "@forge-std/console.sol";
+import {Addresses} from "@fps/addresses/Addresses.sol";
+
+import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
+
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+
+import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
+import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
+
+/**
+ * @title StockAccountIndexedFactoryTest
+ * @notice Base-fork rehearsal of multisig proposal 024 against the live type-7 system: a user who already holds an
+ *         account from the previous factory opens two more on the indexed one, and a new account runs its cash
+ *         lifecycle. Self-forked at a pinned block (no --fork-url, same op-revm reason as StockAccountRepointTest).
+ * @dev The listed stocks cannot execute in revm (code 0xEF) and valuation reads every one, so setUp etches an
+ *      empty ERC20 onto them; accounts here hold cash only.
+ */
+contract StockAccountIndexedFactoryTest is Test {
+    /// @dev After 020 (61,778,844) and the 12-01 listings; the previous factory still holds BACKEND_ROLE
+    uint256 internal constant PINNED_BLOCK = 67_390_000;
+
+    uint16 internal constant ALL_CASH_BPS = 10_000;
+    uint16 internal constant WITHDRAW_SLIPPAGE_BPS = 500;
+    uint256 internal constant DEPOSIT = 2_000e6;
+    uint256 internal constant WITHDRAWAL = 500e6;
+
+    DeployIndexedStockAccountFactory internal proposal;
+    Addresses internal addresses;
+    MamoStrategyRegistry internal mamoRegistry;
+    StockAccountStrategyFactory internal previous;
+
+    address internal usdc;
+    address internal deployer = makeAddr("indexedFactoryDeployer");
+    address internal user = makeAddr("indexedFactoryUser");
+
+    function setUp() public {
+        vm.createSelectFork(vm.envString("BASE_RPC_URL"), PINNED_BLOCK);
+        vm.txGasPrice(0);
+        vm.fee(0);
+
+        addresses = PinnedAddresses.load("./addresses");
+        vm.makePersistent(address(addresses));
+        // A nonce-0 throwaway deploys into a CREATE slot the book cannot already record
+        addresses.changeAddress("DEPLOYER_EOA", deployer, false);
+
+        usdc = addresses.getAddress("USDC");
+        mamoRegistry = MamoStrategyRegistry(addresses.getAddress("MAMO_STRATEGY_REGISTRY"));
+        previous = StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+        _standInForNodeNativeStocks();
+
+        proposal = new DeployIndexedStockAccountFactory();
+        proposal.setPrimaryForkId(vm.activeFork());
+        proposal.setAddresses(addresses);
+    }
+
+    function test_indexedFactory_secondAccountLifecycle() public {
+        vm.prank(user);
+        address legacy = previous.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS);
+
+        proposal.deploy();
+        proposal.preBuildMock();
+        proposal.build();
+        proposal.simulate();
+        proposal.validate();
+
+        _proveRecordedBatch();
+        _provePreviousFactoryClosed();
+        address second = _proveSeveralAccounts(legacy);
+        _proveLifecycle(StockAccountStrategy(payable(legacy)), StockAccountStrategy(payable(second)));
+    }
+
+    /// @notice Prints what the Safe signs: the MultiSend payload and each action, in execution order
+    function test_safeCalldata() public {
+        proposal.deploy();
+        proposal.preBuildMock();
+        proposal.build();
+
+        (address[] memory targets, uint256[] memory values, bytes[] memory args) = proposal.getProposalActions();
+        bytes memory payload = proposal.getCalldata();
+
+        console.log("MultiSend multiSend(bytes) payload:");
+        console.logBytes(payload);
+        for (uint256 i = 0; i < targets.length; i++) {
+            console.log("action", i + 1, targets[i], values[i]);
+            console.logBytes(args[i]);
+        }
+
+        assertEq(bytes4(payload), bytes4(keccak256("multiSend(bytes)")), "multiSend selector");
+    }
+
+    function _proveRecordedBatch() internal view {
+        (address[] memory targets, uint256[] memory values, bytes[] memory args) = proposal.getProposalActions();
+        address factory = address(_factory());
+        bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
+
+        assertEq(targets.length, 3, "grant, revoke, queues grant");
+        assertEq(targets[0], address(mamoRegistry), "grant target");
+        assertEq(targets[1], address(mamoRegistry), "revoke target");
+        assertEq(targets[2], factory, "queues grant target");
+        for (uint256 i = 0; i < targets.length; i++) {
+            assertEq(values[i], 0, "no action moves ETH");
+        }
+        assertEq(args[0], abi.encodeCall(IAccessControl.grantRole, (backendRole, factory)), "grant calldata");
+        assertEq(args[1], abi.encodeCall(IAccessControl.revokeRole, (backendRole, address(previous))), "revoke");
+        assertEq(
+            args[2],
+            abi.encodeCall(IAccessControl.grantRole, (_factory().BACKEND_ROLE(), addresses.getAddress("MAMO_BACKEND"))),
+            "queues grant calldata"
+        );
+    }
+
+    function _provePreviousFactoryClosed() internal {
+        address lateUser = makeAddr("indexedFactoryLateUser");
+        bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
+
+        vm.prank(lateUser);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IAccessControl.AccessControlUnauthorizedAccount.selector, address(previous), backendRole
+            )
+        );
+        previous.createStrategyForUser(lateUser, _cashOnly(), ALL_CASH_BPS);
+    }
+
+    /// @dev The user already holds `legacy` from the previous factory, which no index of the new one reaches
+    function _proveSeveralAccounts(address legacy) internal returns (address second) {
+        IndexedStockAccountStrategyFactory factory = _factory();
+
+        address first = factory.computeStrategyAddress(user, 0);
+        assertTrue(first != legacy, "index 0 is a new address");
+        assertEq(first.code.length, 0, "nothing at index 0 yet");
+
+        vm.prank(user);
+        assertEq(factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 0), first, "user opens index 0");
+
+        vm.prank(addresses.getAddress("MAMO_BACKEND"));
+        second = factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 1);
+        assertEq(second, factory.computeStrategyAddress(user, 1), "the queues app opens index 1");
+
+        address[] memory held = mamoRegistry.getUserStrategies(user);
+        assertEq(held.length, 3, "the previous account and two indexed ones");
+        address latest = mamoRegistry.latestImplementationById(7);
+        for (uint256 i = 0; i < held.length; i++) {
+            StockAccountStrategy account = StockAccountStrategy(payable(held[i]));
+            assertEq(account.owner(), user, "owned by the user");
+            assertEq(account.strategyTypeId(), 7, "type id 7");
+            assertEq(ERC1967Proxy(payable(held[i])).getImplementation(), latest, "on the live implementation");
+        }
+
+        vm.prank(user);
+        vm.expectRevert(
+            abi.encodeWithSelector(IndexedStockAccountStrategyFactory.StrategyAlreadyExists.selector, second)
+        );
+        factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 1);
+
+        vm.prank(user);
+        vm.expectRevert(abi.encodeWithSelector(IndexedStockAccountStrategyFactory.IndexOutOfRange.selector, 10));
+        factory.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS, 10);
+    }
+
+    /// @dev Two accounts of one user, funded side by side; emptying one leaves the other as it was
+    function _proveLifecycle(StockAccountStrategy legacy, StockAccountStrategy account) internal {
+        deal(usdc, user, 2 * DEPOSIT);
+        vm.startPrank(user);
+        IERC20(usdc).approve(address(legacy), DEPOSIT);
+        legacy.deposit(DEPOSIT);
+        IERC20(usdc).approve(address(account), DEPOSIT);
+        account.deposit(DEPOSIT);
+        vm.stopPrank();
+        assertEq(legacy.getNAV(), DEPOSIT, "previous account funded");
+        assertEq(account.getNAV(), DEPOSIT, "indexed account funded");
+
+        uint256 before = IERC20(usdc).balanceOf(user);
+        vm.prank(user);
+        account.withdraw(
+            WITHDRAWAL, WITHDRAW_SLIPPAGE_BPS, new address[](0), new uint256[](0), block.timestamp + 10 minutes
+        );
+        assertEq(IERC20(usdc).balanceOf(user) - before, WITHDRAWAL, "bounded withdrawal paid out");
+
+        vm.prank(user);
+        account.withdrawAllInKind();
+        assertEq(IERC20(usdc).balanceOf(user) - before, DEPOSIT, "the rest swept in kind");
+        assertEq(account.getNAV(), 0, "indexed account empty");
+        assertEq(legacy.getNAV(), DEPOSIT, "previous account untouched");
+    }
+
+    function _standInForNodeNativeStocks() internal {
+        address[] memory tokens = StockAccountRegistry(addresses.getAddress("STOCK_ACCOUNT_REGISTRY")).allTokens();
+        bytes memory standIn = address(new MockERC20Decimals("stock stand-in", 18)).code;
+        for (uint256 i = 0; i < tokens.length; i++) {
+            bytes memory code = tokens[i].code;
+            if (code.length == 1 && code[0] == 0xEF) vm.etch(tokens[i], standIn);
+        }
+    }
+
+    function _cashOnly() internal pure returns (IStockAccountStrategy.BasketEntry[] memory) {
+        return new IStockAccountStrategy.BasketEntry[](0);
+    }
+
+    function _factory() internal view returns (IndexedStockAccountStrategyFactory) {
+        return IndexedStockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_INDEXED"));
+    }
+}
