@@ -319,10 +319,45 @@ The batch, all from `MAMO_MULTISIG`, in order:
 3. `STOCK_ACCOUNT_STRATEGY_FACTORY_V2.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
 
 The constructor gives `STRATEGY_MULTICALL` the factory's `BACKEND_ROLE`, so both factories end with the
-same holders. The fork rehearsal is `test/StockAccountFactoryV2.integration.t.sol`
-(`make stock-factory-v2`). The app and the backend switch to the new factory's address when the batch
-executes. The calls stay the same, but `computeStrategyAddress(user)` now names the next account rather than
-the existing one, and creating again no longer reverts with `StrategyAlreadyExists`.
+same holders. A scan of every `RoleGranted` and `RoleRevoked` log on the previous factory, from before its
+deployment to block 67,427,872, finds only those two. The fork rehearsal is
+`test/StockAccountFactoryV2.integration.t.sol` (`make stock-factory-v2`).
+
+The calls are the same as on the previous factory, but they mean something different:
+
+- `createStrategyForUser` always opens a new account. Nothing reverts with `StrategyAlreadyExists` any
+  more, so a repeated call opens a second account.
+- `computeStrategyAddress(user)` names the user's next account, never an existing one.
+- `strategiesCreated(user)` counts the accounts this factory created for the user, not the accounts the
+  user holds. Transfers do not move it.
+- A user's accounts are listed by `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)` filtered on type id 7.
+  That also covers accounts from the previous factory and accounts received by transfer. An indexer keys
+  on the `strategy` field of `StrategyCreated`, since `user` now repeats.
+
+**Before 024 is signed**, the app and the backend have released versions that:
+
+- list a user's accounts from the registry, as above;
+- take a new account's address from the create call's return value or its `StrategyCreated` event;
+- cannot create twice by mistake. The app disables creating until the transaction lands. The backend
+  reads `strategiesCreated(user)` before a create and again before any retry, and never lets the user's own
+  create and the queues app's create both fire for one user;
+- switch to `STOCK_ACCOUNT_STRATEGY_FACTORY_V2` when the batch executes. From that block the previous
+  factory refuses to create, and before it V2 does.
+
+**Building the payload**, once the factory is deployed and recorded in the book:
+
+- Build from the commit that deployed the factory, with the same Foundry version (CI's pinned v1.7.1).
+  `preBuildMock` deploys a twin and requires the recorded factory to have the same code. The compiler's
+  metadata hash covers every imported source and the compiler settings, so a later edit or another
+  compiler build fails the run.
+- `cast code MAMO_BACKEND` is empty. An EIP-7702 delegation fails `preBuildMock`, and the rehearsal cannot
+  show it, because it clears the code at every EOA in the book.
+- The registry's `BACKEND_ROLE` members are, by index: `STRATEGY_MULTICALL`, `WETH_STRATEGY_FACTORY`,
+  `cbBTC_STRATEGY_FACTORY`, the previous stock factory, the staking V2 factory `0x0Ce2…ab8d`,
+  `USDC_STRATEGY_FACTORY`. This is the set the rehearsal pins, and after the batch V2 holds index 3. If
+  the set has changed, re-pin the rehearsal.
+- The Safe has made no `grantRole` on the previous factory since block 67,427,872. Only the Safe can
+  grant there, so this keeps the holder scan current.
 
 ## Configuration
 
