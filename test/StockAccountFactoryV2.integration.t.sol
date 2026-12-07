@@ -21,6 +21,8 @@ import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
+import {StockAccountsConfig} from "@script/StockAccountsConfig.sol";
+
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
@@ -33,6 +35,8 @@ import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
  *      empty ERC20 onto them; accounts here hold cash only.
  */
 contract StockAccountFactoryV2Test is Test {
+    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
+
     /// @dev After 020 (61,778,844) and the 12-01 listings; the previous factory still holds BACKEND_ROLE
     uint256 internal constant PINNED_BLOCK = 67_390_000;
 
@@ -57,7 +61,7 @@ contract StockAccountFactoryV2Test is Test {
 
         // Without the factory 024 deploys, so the rehearsal still deploys it once the book records it
         string[] memory deployedBy024 = new string[](1);
-        deployedBy024[0] = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
+        deployedBy024[0] = FACTORY_KEY;
         addresses = PinnedAddresses.loadWithout(
             "./addresses", "./script/stock-accounts/addresses-rehearsal/024", deployedBy024
         );
@@ -78,6 +82,7 @@ contract StockAccountFactoryV2Test is Test {
     function test_factoryV2_secondAccountLifecycle() public {
         vm.prank(user);
         address legacy = previous.createStrategyForUser(user, _cashOnly(), ALL_CASH_BPS);
+        address[] memory backendsBefore = mamoRegistry.getRoleMembers(mamoRegistry.BACKEND_ROLE());
 
         proposal.deploy();
         proposal.preBuildMock();
@@ -86,9 +91,31 @@ contract StockAccountFactoryV2Test is Test {
         proposal.validate();
 
         _proveRecordedBatch();
+        _proveRoleOrder(backendsBefore);
         _provePreviousFactoryClosed();
         address second = _proveSeveralAccounts(legacy);
         _proveLifecycle(StockAccountStrategy(payable(legacy)), StockAccountStrategy(payable(second)));
+    }
+
+    /// @notice The payload run: the book already records the factory, so deploy() keeps it and preBuildMock checks its code
+    function test_recordedFactoryV2Passes() public {
+        address recorded = _recordUnderV2Key(true);
+
+        proposal.deploy();
+        assertEq(address(_factory()), recorded, "deploy() keeps the recorded factory");
+        proposal.preBuildMock();
+        proposal.build();
+        proposal.simulate();
+        proposal.validate();
+    }
+
+    /// @notice The previous factory's source, same arguments: every getter matches V2, the code does not
+    function test_recordedFactoryOfOtherCodeFails() public {
+        _recordUnderV2Key(false);
+
+        proposal.deploy();
+        vm.expectRevert(bytes("Factory V2 code mismatch"));
+        proposal.preBuildMock();
     }
 
     /// @notice Prints the batch in execution order. The factory in it is the rehearsal's own deployment, so this
@@ -130,6 +157,16 @@ contract StockAccountFactoryV2Test is Test {
             abi.encodeCall(IAccessControl.grantRole, (_factory().BACKEND_ROLE(), addresses.getAddress("MAMO_BACKEND"))),
             "queues grant calldata"
         );
+    }
+
+    /// @dev Grant then revoke: V2 takes the previous factory's slot and every other member keeps its index
+    function _proveRoleOrder(address[] memory before) internal view {
+        address[] memory members = mamoRegistry.getRoleMembers(mamoRegistry.BACKEND_ROLE());
+        assertEq(members.length, before.length, "BACKEND_ROLE member count");
+        for (uint256 i = 0; i < before.length; i++) {
+            address expected = before[i] == address(previous) ? address(_factory()) : before[i];
+            assertEq(members[i], expected, "BACKEND_ROLE member order");
+        }
     }
 
     function _provePreviousFactoryClosed() internal {
@@ -208,11 +245,35 @@ contract StockAccountFactoryV2Test is Test {
         }
     }
 
+    function _recordUnderV2Key(bool v2) internal returns (address recorded) {
+        StockAccountsConfig.DeploymentConfig memory cfg = proposal.deployConfig().getConfig();
+        address admin = addresses.getAddress(cfg.admin);
+        address backend = addresses.getAddress(cfg.backend);
+        address stockRegistry = addresses.getAddress("STOCK_ACCOUNT_REGISTRY");
+        address asset = addresses.getAddress(cfg.asset);
+        address settlement = addresses.getAddress(cfg.cowSettlement);
+        uint256 typeId = proposal.strategyTypeId();
+
+        vm.prank(deployer);
+        recorded = v2
+            ? address(
+                new StockAccountStrategyFactoryV2(
+                    admin, backend, address(mamoRegistry), stockRegistry, asset, settlement, typeId
+                )
+            )
+            : address(
+                new StockAccountStrategyFactory(
+                    admin, backend, address(mamoRegistry), stockRegistry, asset, settlement, typeId
+                )
+            );
+        addresses.addAddress(FACTORY_KEY, recorded, true);
+    }
+
     function _cashOnly() internal pure returns (IStockAccountStrategy.BasketEntry[] memory) {
         return new IStockAccountStrategy.BasketEntry[](0);
     }
 
     function _factory() internal view returns (StockAccountStrategyFactoryV2) {
-        return StockAccountStrategyFactoryV2(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_V2"));
+        return StockAccountStrategyFactoryV2(addresses.getAddress(FACTORY_KEY));
     }
 }

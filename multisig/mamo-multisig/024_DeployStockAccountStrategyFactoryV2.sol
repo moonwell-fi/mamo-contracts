@@ -65,18 +65,8 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
     function deploy() public override {
         if (addresses.isAddressSet(FACTORY_KEY)) return;
 
-        StockAccountsConfig.DeploymentConfig memory cfg = deployConfig.getConfig();
-
         vm.startBroadcast(addresses.getAddress("DEPLOYER_EOA"));
-        StockAccountStrategyFactoryV2 factory = new StockAccountStrategyFactoryV2(
-            addresses.getAddress(cfg.admin),
-            addresses.getAddress(cfg.backend),
-            addresses.getAddress("MAMO_STRATEGY_REGISTRY"),
-            addresses.getAddress(STOCK_REGISTRY_KEY),
-            addresses.getAddress(cfg.asset),
-            addresses.getAddress(cfg.cowSettlement),
-            strategyTypeId
-        );
+        StockAccountStrategyFactoryV2 factory = _newFactory();
         vm.stopBroadcast();
 
         addresses.addAddress(FACTORY_KEY, address(factory), true);
@@ -100,6 +90,8 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
             mamoRegistry.hasRole(backendRole, addresses.getAddress(FACTORY_KEY)),
             "Factory V2 already holds BACKEND_ROLE"
         );
+        // A twin built here must match the recorded factory: only from the commit that deployed it (metadata hash)
+        assertTrue(address(_factory()).codehash == address(_newFactory()).codehash, "Factory V2 code mismatch");
         assertEq(addresses.getAddress(QUEUES_KEY).code.length, 0, "Queues app should be a plain EOA");
 
         // Paired with validate(): BACKEND_ROLE index 0 is the backend every un-upgraded strategy reads (Sherlock #41)
@@ -166,6 +158,19 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
         assertTrue(factory.hasRole(backendRole, addresses.getAddress(cfg.backend)), "Factory backend mismatch");
         assertTrue(
             factory.hasRole(backendRole, addresses.getAddress(QUEUES_KEY)), "Queues app should hold BACKEND_ROLE"
+        );
+    }
+
+    function _newFactory() internal returns (StockAccountStrategyFactoryV2) {
+        StockAccountsConfig.DeploymentConfig memory cfg = deployConfig.getConfig();
+        return new StockAccountStrategyFactoryV2(
+            addresses.getAddress(cfg.admin),
+            addresses.getAddress(cfg.backend),
+            addresses.getAddress("MAMO_STRATEGY_REGISTRY"),
+            addresses.getAddress(STOCK_REGISTRY_KEY),
+            addresses.getAddress(cfg.asset),
+            addresses.getAddress(cfg.cowSettlement),
+            strategyTypeId
         );
     }
 
