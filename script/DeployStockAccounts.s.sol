@@ -35,7 +35,6 @@ contract DeployStockAccounts is Script {
     string internal constant IMPL_NAME = "STOCK_ACCOUNT_STRATEGY_IMPL";
     /// @dev StockAccountStrategyFactoryV2, proposal 024; the unsuffixed key is the factory it replaces
     string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
-    string internal constant PREVIOUS_FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY";
 
     /// @notice Staleness bound of the USDC/USD hop every Chainlink entry is quoted through
     /// @dev Deliberately above the feed's nominal 86,400 heartbeat. Walking the live Base aggregator
@@ -79,7 +78,6 @@ contract DeployStockAccounts is Script {
         uint256 strategyTypeId = _whitelistImplementation(mamoRegistry, implementation);
         address factory = _deployFactory(stockRegistry, strategyTypeId);
         _grantBackendRole(mamoRegistry, factory);
-        _revokePreviousFactory(mamoRegistry);
         _listTokens(stockRegistry);
 
         addresses.updateJson();
@@ -251,26 +249,6 @@ contract DeployStockAccounts is Script {
 
         bytes memory data = abi.encodeCall(IAccessControl.grantRole, (backendRole, factory));
         _adminCall(address(mamoRegistry), data, "grantRole(BACKEND_ROLE, factory)");
-    }
-
-    /// @notice Takes BACKEND_ROLE from the factory V2 replaces, when the book records one
-    function _revokePreviousFactory(MamoStrategyRegistry mamoRegistry) internal {
-        bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
-
-        if (!addresses.isAddressSet(PREVIOUS_FACTORY_NAME)) {
-            console.log("step 7b skipped, no %s in addresses", PREVIOUS_FACTORY_NAME);
-            return;
-        }
-        address previous = addresses.getAddress(PREVIOUS_FACTORY_NAME);
-        if (!mamoRegistry.hasRole(backendRole, previous)) {
-            console.log("step 7b skipped, the previous factory no longer holds BACKEND_ROLE");
-            return;
-        }
-
-        console.log("step 7b: revoking BACKEND_ROLE from the previous factory");
-
-        bytes memory data = abi.encodeCall(IAccessControl.revokeRole, (backendRole, previous));
-        _adminCall(address(mamoRegistry), data, "revokeRole(BACKEND_ROLE, previous factory)");
     }
 
     /// @notice Lists every token of config/stock-accounts/<chainId>.json that the stock registry does not hold yet

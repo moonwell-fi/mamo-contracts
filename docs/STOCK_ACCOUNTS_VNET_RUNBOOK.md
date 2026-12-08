@@ -59,9 +59,7 @@ deployed. The paused v1 system is kept under `STOCK_ACCOUNT_*_DEPRECATED`, which
    deploy config (ids 1-5 are taken on Base and 6 is reserved for the leveraged-Aero account; both
    deploy configs now say **7**, the id proposal 019 redeploys under)
 6. `StockAccountStrategyFactoryV2(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2` (proposal 024)
-7. admin: `MamoStrategyRegistry.grantRole(BACKEND_ROLE, factory)` so the factory can call `addStrategy`;
-   then, when the book records a `STOCK_ACCOUNT_STRATEGY_FACTORY`, `revokeRole(BACKEND_ROLE, ...)` on it
-   (7b). A vnet strips every `STOCK_ACCOUNT_*` key, so 7b is skipped there
+7. admin: `MamoStrategyRegistry.grantRole(BACKEND_ROLE, factory)` so the factory can call `addStrategy`
 8. every entry of `config/stock-accounts/8453.json`, in two parts:
    - **8a**, only for a `Chainlink` entry: admin calls on `existingPriceChecker` —
      `addTokenConfiguration(token, USDC, [feed, USDC/USD reversed])` and
