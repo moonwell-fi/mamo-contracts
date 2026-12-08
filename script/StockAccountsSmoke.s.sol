@@ -47,8 +47,8 @@ contract StockAccountsSmoke is Script {
         require(wired == priceChecker, "Stock registry does not point at STOCK_ACCOUNT_PRICE_CHECKER");
 
         // V2 opens a new account on every create, so a rerun tops up the user's latest one instead
-        address account;
-        bool created = factory.strategiesCreated(user) == 0;
+        address account = _latestAccount(factory, user);
+        bool created = account == address(0);
 
         if (created) {
             IStockAccountStrategy.BasketEntry[] memory entries = new IStockAccountStrategy.BasketEntry[](0);
@@ -59,7 +59,6 @@ contract StockAccountsSmoke is Script {
 
             console.log("account created at %s", account);
         } else {
-            account = _latestAccount(factory, user);
             console.log("account already exists at %s", account);
         }
 
@@ -89,7 +88,7 @@ contract StockAccountsSmoke is Script {
         for (uint256 i = held.length; i > 0; i--) {
             if (IBaseStrategy(held[i - 1]).strategyTypeId() == factory.strategyTypeId()) return held[i - 1];
         }
-        revert("Test user holds no stock account");
+        return address(0);
     }
 
     /// @notice Records the deployed addresses and the smoke account so the backend can pick the vnet up
