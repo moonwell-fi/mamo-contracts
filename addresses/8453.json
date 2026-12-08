@@ -643,5 +643,10 @@
     "addr": "0xBF7977E1521e9a3032bf7243Ee4712f311f13915",
     "name": "SAERO_VOTING_ESCROW",
     "isContract": true
+  },
+  {
+    "addr": "0x8B27c0E1ded50995C61FE7AB7DAcB09f6ebc3973",
+    "name": "SAERO_FEE_CLAIM_MODULE",
+    "isContract": true
   }
 ]
