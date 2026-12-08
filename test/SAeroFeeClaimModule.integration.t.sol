@@ -90,11 +90,7 @@ contract SAeroFeeClaimModuleIntegrationTest is Test {
         vm.makePersistent(address(addresses));
         addresses.changeAddress("DEPLOYER_EOA", makeAddr("sAeroModuleDeployer"), false);
         // A throwaway claimer, so the rehearsal does not depend on the real key
-        if (addresses.isAddressSet("AERO_FEE_CLAIMER")) {
-            addresses.changeAddress("AERO_FEE_CLAIMER", claimer, false);
-        } else {
-            addresses.addAddress("AERO_FEE_CLAIMER", claimer, false);
-        }
+        addresses.changeAddress("MAMO_DROP_BACKEND", claimer, false);
 
         safe = addresses.getAddress("F-MAMO");
         weth = IERC20(addresses.getAddress("WETH"));

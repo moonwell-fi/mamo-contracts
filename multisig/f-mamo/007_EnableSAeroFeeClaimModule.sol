@@ -16,10 +16,12 @@ import {ISafe} from "@interfaces/ISafe.sol";
 
 /**
  * @title EnableSAeroFeeClaimModule
- * @notice Deploys {SAeroFeeClaimModule} and enables it on the F-MAMO Safe, so the fee claimer key can claim the
+ * @notice Deploys {SAeroFeeClaimModule} and enables it on the F-MAMO Safe, so the drop backend key can claim the
  *         voting fees and incentives of the Safe's sAERO NFTs to the Safe without a Safe transaction per claim.
- * @dev The module only ever pays the Safe. An approval or an operator on a token bypasses it and can claim to any
- *      address, so {validate} checks the Safe's token has neither.
+ * @dev The claimer is MAMO_DROP_BACKEND, the key the drop automation already signs with (DropAutomationV2's
+ *      dedicatedMsgSender), so the automation holds one key for both jobs. The module only ever pays the Safe.
+ *      An approval or an operator on a token bypasses it and can claim to any address, so {validate} checks
+ *      the Safe's token has neither.
  */
 contract EnableSAeroFeeClaimModule is MultisigProposal {
     string internal constant MODULE_KEY = "SAERO_FEE_CLAIM_MODULE";
@@ -48,7 +50,7 @@ contract EnableSAeroFeeClaimModule is MultisigProposal {
     }
 
     function description() public pure override returns (string memory) {
-        return "Enable SAeroFeeClaimModule on the F-MAMO Safe, letting the fee claimer key claim the voting fees and incentives of the Safe's sAERO NFTs to the Safe";
+        return "Enable SAeroFeeClaimModule on the F-MAMO Safe, letting the drop backend key claim the voting fees and incentives of the Safe's sAERO NFTs to the Safe";
     }
 
     function deploy() public override {
@@ -58,7 +60,7 @@ contract EnableSAeroFeeClaimModule is MultisigProposal {
         SAeroFeeClaimModule module = new SAeroFeeClaimModule(
             addresses.getAddress("F-MAMO"),
             addresses.getAddress("SAERO_VOTER"),
-            addresses.getAddress("AERO_FEE_CLAIMER")
+            addresses.getAddress("MAMO_DROP_BACKEND")
         );
         vm.stopBroadcast();
 
@@ -79,7 +81,7 @@ contract EnableSAeroFeeClaimModule is MultisigProposal {
         // A module acts as the Safe, so the recorded one has to be this source built for this Safe and Voter.
         // The copy is built here only to compare code; it is never broadcast.
         SAeroFeeClaimModule expected = new SAeroFeeClaimModule(
-            safe, addresses.getAddress("SAERO_VOTER"), addresses.getAddress("AERO_FEE_CLAIMER")
+            safe, addresses.getAddress("SAERO_VOTER"), addresses.getAddress("MAMO_DROP_BACKEND")
         );
         assertEq(module.codehash, address(expected).codehash, "Module code should match SAeroFeeClaimModule");
     }
@@ -102,7 +104,7 @@ contract EnableSAeroFeeClaimModule is MultisigProposal {
         assertEq(address(module.SAFE()), safe, "Module acts through F-MAMO");
         assertEq(address(module.VOTER()), addresses.getAddress("SAERO_VOTER"), "Module claims from the sAERO Voter");
         assertEq(address(module.VOTING_ESCROW()), address(votingEscrow), "Module reads the sAERO escrow");
-        assertEq(module.claimer(), addresses.getAddress("AERO_FEE_CLAIMER"), "Claimer is the fee claimer key");
+        assertEq(module.claimer(), addresses.getAddress("MAMO_DROP_BACKEND"), "Claimer is the drop backend key");
 
         // Either of these could claim the token's rewards to another address without the module
         address leafVoter =
