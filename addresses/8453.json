@@ -633,5 +633,10 @@
     "addr": "0x14bA47Ef0286B345E2B74d26243767268290eE28",
     "name": "WETH_STRATEGY_FACTORY_DEPRECATED",
     "isContract": true
+  },
+  {
+    "addr": "0x43205839db92D80549Ce267258D4e534bd2aFd17",
+    "name": "STOCK_ACCOUNT_STRATEGY_FACTORY_V2",
+    "isContract": true
   }
 ]
