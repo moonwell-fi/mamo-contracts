@@ -135,6 +135,27 @@ contract StockAccountFactoryV2Test is Test {
         proposal.validate();
     }
 
+    /// @notice Index 0 revoked and granted again: the member count holds, so only the index-0 guard catches it
+    function test_movedBackendIndexZeroFails() public {
+        proposal.deploy();
+        proposal.preBuildMock();
+        proposal.build();
+        proposal.simulate();
+
+        bytes32 backendRole = mamoRegistry.BACKEND_ROLE();
+        address first = mamoRegistry.getBackendAddress();
+        vm.startPrank(addresses.getAddress("MAMO_MULTISIG"));
+        mamoRegistry.revokeRole(backendRole, first);
+        mamoRegistry.grantRole(backendRole, first);
+        vm.stopPrank();
+        address moved = mamoRegistry.getBackendAddress();
+
+        vm.expectRevert(
+            bytes(string.concat("BACKEND_ROLE index 0 must not move: ", vm.toString(moved), " != ", vm.toString(first)))
+        );
+        proposal.validate();
+    }
+
     /// @notice Prints the batch in execution order. The factory in it is the rehearsal's own deployment, so this
     ///         is the shape of what the Safe signs, not the payload: build that once the factory is deployed
     function test_safeCalldata() public {
