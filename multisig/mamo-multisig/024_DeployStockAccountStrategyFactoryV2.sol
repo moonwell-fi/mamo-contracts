@@ -141,7 +141,7 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
         );
     }
 
-    /// @dev Built from the config, checked against the previous factory: the two must deploy the same accounts
+    /// @dev Built from the config, checked against the previous factory: the two must deploy the same kind of account
     function _validateFactory() internal view {
         StockAccountsConfig.DeploymentConfig memory cfg = deployConfig.getConfig();
         StockAccountStrategyFactoryV2 factory = _factory();

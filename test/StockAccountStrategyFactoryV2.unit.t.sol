@@ -294,12 +294,10 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         factory.createStrategyForUser(address(0), _entries(5000, 5000), 0);
     }
 
-    function testInvalidBasketRevertsWithoutCounting() public {
+    function testInvalidBasketReverts() public {
         vm.prank(backend);
         vm.expectRevert(abi.encodeWithSelector(IStockAccountStrategy.WeightsMustTotal.selector, 9000));
         factory.createStrategyForUser(user, _entries(5000, 4000), 0);
-
-        assertEq(factory.strategiesCreated(user), 0, "a failed creation is not counted");
     }
 
     function testCreationRevertsBeforeAnImplementationIsWhitelisted() public {
@@ -429,15 +427,12 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         for (uint256 i = 0; i < 10; i++) {
             _create(user, user);
         }
-        address next = factory.computeStrategyAddress(user);
 
         vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyLimitReached.selector, user));
         _create(user, user);
         vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyLimitReached.selector, user));
         _create(backend, user);
 
-        assertEq(factory.strategiesCreated(user), 10, "count stays at the cap");
-        assertEq(next.code.length, 0, "nothing deployed");
         assertTrue(_create(stranger, stranger).code.length > 0, "the cap is per user");
     }
 

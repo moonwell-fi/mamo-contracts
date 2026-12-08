@@ -304,7 +304,8 @@ The fork rehearsal is `test/StockAccountRepoint.integration.t.sol` (`make stock-
 
 `multisig/mamo-multisig/024_DeployStockAccountStrategyFactoryV2.sol` lets a user hold more than one stock
 account. It deploys `StockAccountStrategyFactoryV2` as `STOCK_ACCOUNT_STRATEGY_FACTORY_V2`: same
-implementation, same type id 7 and same functions, but every `createStrategyForUser` opens a new account. The
+implementation, same type id 7 and the previous factory's functions, plus a per-user cap and getters that list
+each role's holders. Every `createStrategyForUser` opens a new account. The
 factory counts each user's accounts and salts the next one with that count, so `computeStrategyAddress(user)`
 returns where the user's next account will go. Accounts the previous factory created are not touched and stay
 found through `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)`; V2 never predicts them, because a CREATE2
