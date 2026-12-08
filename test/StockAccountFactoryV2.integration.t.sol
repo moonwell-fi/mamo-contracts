@@ -99,7 +99,7 @@ contract StockAccountFactoryV2Test is Test {
 
     /// @notice The payload run: the book already records the factory, so deploy() keeps it and preBuildMock checks its code
     function test_recordedFactoryV2Passes() public {
-        address recorded = _recordUnderV2Key(true);
+        address recorded = _recordUnderV2Key(true, _configAdmin());
 
         proposal.deploy();
         assertEq(address(_factory()), recorded, "deploy() keeps the recorded factory");
@@ -111,11 +111,28 @@ contract StockAccountFactoryV2Test is Test {
 
     /// @notice The previous factory's source, same arguments: every getter matches V2, the code does not
     function test_recordedFactoryOfOtherCodeFails() public {
-        _recordUnderV2Key(false);
+        _recordUnderV2Key(false, _configAdmin());
 
         proposal.deploy();
         vm.expectRevert(bytes("Factory V2 code mismatch"));
         proposal.preBuildMock();
+    }
+
+    /// @notice Same code as V2, but deployed by another admin who then also made the Safe an admin
+    function test_recordedFactoryWithAnotherAdminFails() public {
+        address otherAdmin = makeAddr("otherFactoryAdmin");
+        StockAccountStrategyFactoryV2 recorded = StockAccountStrategyFactoryV2(_recordUnderV2Key(true, otherAdmin));
+        bytes32 adminRole = recorded.DEFAULT_ADMIN_ROLE();
+        address safe = _configAdmin();
+        vm.prank(otherAdmin);
+        recorded.grantRole(adminRole, safe);
+
+        proposal.deploy();
+        proposal.preBuildMock();
+        proposal.build();
+        proposal.simulate();
+        vm.expectRevert(bytes("Factory should have one admin: 2 != 1"));
+        proposal.validate();
     }
 
     /// @notice Prints the batch in execution order. The factory in it is the rehearsal's own deployment, so this
@@ -245,9 +262,12 @@ contract StockAccountFactoryV2Test is Test {
         }
     }
 
-    function _recordUnderV2Key(bool v2) internal returns (address recorded) {
+    function _configAdmin() internal view returns (address) {
+        return addresses.getAddress(proposal.deployConfig().getConfig().admin);
+    }
+
+    function _recordUnderV2Key(bool v2, address admin) internal returns (address recorded) {
         StockAccountsConfig.DeploymentConfig memory cfg = proposal.deployConfig().getConfig();
-        address admin = addresses.getAddress(cfg.admin);
         address backend = addresses.getAddress(cfg.backend);
         address stockRegistry = addresses.getAddress("STOCK_ACCOUNT_REGISTRY");
         address asset = addresses.getAddress(cfg.asset);

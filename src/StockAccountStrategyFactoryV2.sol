@@ -6,14 +6,14 @@ import {StockAccountStrategy} from "./StockAccountStrategy.sol";
 import {IMamoStrategyRegistry} from "./interfaces/IMamoStrategyRegistry.sol";
 import {IStockAccountRegistry} from "./interfaces/IStockAccountRegistry.sol";
 import {IStockAccountStrategy} from "./interfaces/IStockAccountStrategy.sol";
-import {AccessControl} from "@openzeppelin/contracts/access/AccessControl.sol";
+import {AccessControlEnumerable} from "@openzeppelin/contracts/access/extensions/AccessControlEnumerable.sol";
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 
 /**
  * @title StockAccountStrategyFactoryV2
  * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, any number per user
  */
-contract StockAccountStrategyFactoryV2 is AccessControl {
+contract StockAccountStrategyFactoryV2 is AccessControlEnumerable {
     bytes32 public constant BACKEND_ROLE = keccak256("BACKEND_ROLE");
 
     IMamoStrategyRegistry public immutable mamoStrategyRegistry;

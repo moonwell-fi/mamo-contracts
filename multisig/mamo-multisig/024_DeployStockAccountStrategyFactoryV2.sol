@@ -153,8 +153,14 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
         assertEq(factory.strategyImplementation(), previous.strategyImplementation(), "Implementation mismatch");
         assertTrue(factory.strategyImplementation() != address(0), "No implementation for the type id");
 
+        // Exact role sets: the code hash cannot show who was granted a role after deployment
         bytes32 backendRole = factory.BACKEND_ROLE();
-        assertTrue(factory.hasRole(factory.DEFAULT_ADMIN_ROLE(), addresses.getAddress(cfg.admin)), "Admin mismatch");
+        address[] memory admins = factory.getRoleMembers(factory.DEFAULT_ADMIN_ROLE());
+        assertEq(admins.length, 1, "Factory should have one admin");
+        assertEq(admins[0], addresses.getAddress(cfg.admin), "Admin mismatch");
+        assertEq(
+            factory.getRoleMemberCount(backendRole), 2, "Factory backends should be the config's and the queues app"
+        );
         assertTrue(factory.hasRole(backendRole, addresses.getAddress(cfg.backend)), "Factory backend mismatch");
         assertTrue(
             factory.hasRole(backendRole, addresses.getAddress(QUEUES_KEY)), "Queues app should hold BACKEND_ROLE"

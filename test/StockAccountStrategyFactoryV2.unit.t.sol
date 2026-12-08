@@ -106,6 +106,30 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
         assertTrue(factory.hasRole(factory.DEFAULT_ADMIN_ROLE(), admin), "admin role");
         assertTrue(factory.hasRole(factory.BACKEND_ROLE(), backend), "backend role");
         assertFalse(factory.hasRole(factory.BACKEND_ROLE(), stranger), "stranger has no role");
+        assertEq(factory.getRoleMemberCount(factory.DEFAULT_ADMIN_ROLE()), 1, "one admin");
+        assertEq(factory.getRoleMember(factory.DEFAULT_ADMIN_ROLE(), 0), admin, "admin listed");
+        assertEq(factory.getRoleMemberCount(factory.BACKEND_ROLE()), 1, "one backend");
+        assertEq(factory.getRoleMember(factory.BACKEND_ROLE(), 0), backend, "backend listed");
+    }
+
+    function testRoleMembersFollowGrantsAndRevokes() public {
+        bytes32 backendRole = factory.BACKEND_ROLE();
+
+        vm.prank(admin);
+        factory.grantRole(backendRole, stranger);
+        address[] memory members = factory.getRoleMembers(backendRole);
+        assertEq(members.length, 2, "granted backend listed");
+        assertEq(members[1], stranger, "appended");
+
+        vm.prank(admin);
+        factory.revokeRole(backendRole, backend);
+        members = factory.getRoleMembers(backendRole);
+        assertEq(members.length, 1, "revoked backend unlisted");
+        assertEq(members[0], stranger, "remaining backend");
+
+        assertTrue(_create(stranger, user).code.length > 0, "the new backend creates");
+        vm.expectRevert(StockAccountStrategyFactoryV2.NotBackendOrUser.selector);
+        _create(backend, user);
     }
 
     function testConstructorRevertsWithZeroAdmin() public {
