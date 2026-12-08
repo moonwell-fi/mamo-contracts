@@ -328,6 +328,10 @@ The calls are the same as on the previous factory, but they mean something diffe
 - `computeStrategyAddress(user)` names the user's next account, never an existing one.
 - `strategiesCreated(user)` counts the accounts this factory created for the user, not the accounts the
   user holds. Transfers do not move it.
+- Creation stops at `maxStrategiesPerUser()` accounts per user, 10 at deployment. The Safe changes it with
+  `setMaxStrategiesPerUser`, and 0 stops all creation. It caps `strategiesCreated`, so transferring an
+  account away does not free a slot. A create past the cap reverts with `StrategyLimitReached(user)`, which
+  the app and backend show instead of the old `StrategyAlreadyExists`.
 - A user's accounts are listed by `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)` filtered on type id 7.
   That also covers accounts from the previous factory and accounts received by transfer. An indexer keys
   on the `strategy` field of `StrategyCreated`, since `user` now repeats.

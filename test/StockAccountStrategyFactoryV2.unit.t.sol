@@ -11,6 +11,7 @@ import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFact
 
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
+import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
 
 import {MockERC20} from "@test/MockERC20.sol";
 import {MockGPv2Settlement} from "@test/mocks/MockGPv2Settlement.sol";
@@ -39,6 +40,7 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
     uint256 public strategyTypeId;
 
     event StrategyCreated(address indexed user, address indexed strategy);
+    event MaxStrategiesPerUserSet(uint256 maxStrategiesPerUser);
 
     function setUp() public {
         registry = new MamoStrategyRegistry(admin, backend, guardian);
@@ -415,6 +417,59 @@ contract StockAccountStrategyFactoryV2UnitTest is Test {
 
         assertTrue(registry.isUserStrategy(user, other), "other type kept");
         assertTrue(registry.isUserStrategy(user, account), "stock account registered");
+    }
+
+    // ─── per-user cap ────────────────────────────────────────────────────────────────────────────
+
+    function testCapDefaultsToTen() public view {
+        assertEq(factory.maxStrategiesPerUser(), 10, "default cap");
+    }
+
+    function testCreationStopsAtTheCap() public {
+        for (uint256 i = 0; i < 10; i++) {
+            _create(user, user);
+        }
+        address next = factory.computeStrategyAddress(user);
+
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyLimitReached.selector, user));
+        _create(user, user);
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyLimitReached.selector, user));
+        _create(backend, user);
+
+        assertEq(factory.strategiesCreated(user), 10, "count stays at the cap");
+        assertEq(next.code.length, 0, "nothing deployed");
+        assertTrue(_create(stranger, stranger).code.length > 0, "the cap is per user");
+    }
+
+    function testAdminRaisesTheCap() public {
+        for (uint256 i = 0; i < 10; i++) {
+            _create(user, user);
+        }
+
+        vm.expectEmit(address(factory));
+        emit MaxStrategiesPerUserSet(11);
+        vm.prank(admin);
+        factory.setMaxStrategiesPerUser(11);
+
+        assertTrue(_create(user, user).code.length > 0, "eleventh account");
+        assertEq(factory.strategiesCreated(user), 11, "count");
+    }
+
+    function testAdminCanStopCreation() public {
+        vm.prank(admin);
+        factory.setMaxStrategiesPerUser(0);
+
+        vm.expectRevert(abi.encodeWithSelector(StockAccountStrategyFactoryV2.StrategyLimitReached.selector, user));
+        _create(backend, user);
+    }
+
+    function testOnlyTheAdminSetsTheCap() public {
+        bytes32 adminRole = factory.DEFAULT_ADMIN_ROLE();
+        vm.expectRevert(
+            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, backend, adminRole)
+        );
+        vm.prank(backend);
+        factory.setMaxStrategiesPerUser(20);
     }
 
     function _factoryFor(uint256 typeId) internal returns (StockAccountStrategyFactoryV2 f) {

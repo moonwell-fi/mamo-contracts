@@ -11,7 +11,7 @@ import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 
 /**
  * @title StockAccountStrategyFactoryV2
- * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, any number per user
+ * @notice Factory that deploys StockAccountStrategy accounts at deterministic addresses, several per user
  */
 contract StockAccountStrategyFactoryV2 is AccessControlEnumerable {
     bytes32 public constant BACKEND_ROLE = keccak256("BACKEND_ROLE");
@@ -25,13 +25,18 @@ contract StockAccountStrategyFactoryV2 is AccessControlEnumerable {
     /// @notice How many accounts this factory has created for a user; the next one is salted with this count
     mapping(address user => uint256) public strategiesCreated;
 
+    /// @notice The most accounts this factory creates for one user, set by the admin
+    uint256 public maxStrategiesPerUser = 10;
+
     event StrategyCreated(address indexed user, address indexed strategy);
+    event MaxStrategiesPerUserSet(uint256 maxStrategiesPerUser);
 
     error ZeroAddress();
     error StrategyTypeIdNotSet();
     error NotBackendOrUser();
     error AssetMismatch();
     error ImplementationNotWhitelisted();
+    error StrategyLimitReached(address user);
 
     /**
      * @param admin Address to grant the DEFAULT_ADMIN_ROLE to
@@ -70,6 +75,12 @@ contract StockAccountStrategyFactoryV2 is AccessControlEnumerable {
         strategyTypeId = _strategyTypeId;
     }
 
+    /// @notice Sets how many accounts the factory creates for one user; 0 stops creation
+    function setMaxStrategiesPerUser(uint256 newMax) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        maxStrategiesPerUser = newMax;
+        emit MaxStrategiesPerUserSet(newMax);
+    }
+
     /// @notice The implementation new accounts are deployed with: the registry's latest for this type id
     function strategyImplementation() public view returns (address) {
         return mamoStrategyRegistry.latestImplementationById(strategyTypeId);
@@ -96,6 +107,7 @@ contract StockAccountStrategyFactoryV2 is AccessControlEnumerable {
     ) external returns (address strategy) {
         if (user == address(0)) revert ZeroAddress();
         if (!hasRole(BACKEND_ROLE, msg.sender) && msg.sender != user) revert NotBackendOrUser();
+        if (strategiesCreated[user] >= maxStrategiesPerUser) revert StrategyLimitReached(user);
 
         address implementation = strategyImplementation();
         if (implementation == address(0)) revert ImplementationNotWhitelisted();

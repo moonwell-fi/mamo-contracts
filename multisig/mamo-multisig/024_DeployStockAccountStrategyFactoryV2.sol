@@ -24,6 +24,8 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
     /// @notice The mamo-queues app, which creates accounts on users' behalf through the factory
     string internal constant QUEUES_KEY = "MAMO_BACKEND";
 
+    uint256 internal constant MAX_STRATEGIES_PER_USER = 10;
+
     StockAccountsConfig public immutable deployConfig;
     uint256 public immutable strategyTypeId;
 
@@ -152,6 +154,7 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
         assertEq(factory.strategyTypeId(), previous.strategyTypeId(), "Strategy type id mismatch");
         assertEq(factory.strategyImplementation(), previous.strategyImplementation(), "Implementation mismatch");
         assertTrue(factory.strategyImplementation() != address(0), "No implementation for the type id");
+        assertEq(factory.maxStrategiesPerUser(), MAX_STRATEGIES_PER_USER, "Per-user cap should be the default");
 
         // Exact role sets: the code hash cannot show who was granted a role after deployment
         bytes32 backendRole = factory.BACKEND_ROLE();
