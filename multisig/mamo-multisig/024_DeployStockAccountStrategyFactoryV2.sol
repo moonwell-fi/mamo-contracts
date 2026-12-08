@@ -32,7 +32,7 @@ contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
     bool internal _snapshotted;
 
     constructor() {
-        deployConfig = new StockAccountsConfig("./deploy/stock-accounts/8453_PROD.json");
+        deployConfig = new StockAccountsConfig("./deploy/stock-accounts/8453_PROD-024.json");
         vm.makePersistent(address(deployConfig));
 
         strategyTypeId = deployConfig.getConfig().strategyTypeId;
