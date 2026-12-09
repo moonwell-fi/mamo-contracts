@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
+import {StockPoolReadiness} from "./StockPoolReadiness.sol";
+import {StockAccountPriceChecker} from "@contracts/StockAccountPriceChecker.sol";
+
 import {StockAccountsConfig} from "./StockAccountsConfig.sol";
 
+import {PinnedNativeStockDecimals} from "./PinnedNativeStockDecimals.sol";
 import {Script} from "@forge-std/Script.sol";
 import {console} from "@forge-std/console.sol";
 import {Addresses} from "@fps/addresses/Addresses.sol";
+import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
 import {ICLPool} from "@interfaces/ICLPool.sol";
@@ -13,11 +18,11 @@ import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 
 /**
  * @title StockAccountsPoolReadiness
- * @notice Checks the observation ring of every PoolTwap pool in the token list against its TWAP window,
- *         and with GROW=1 grows the short ones
- * @dev Base blocks are about two seconds, so a window needs about window / 2 observations; the ring is
- *      sized at twice that for headroom. A pool already at or above the target is left alone, which
- *      makes a second grow run send nothing
+ * @notice Checks the observation ring of every PoolTwap pool in the token list against the history the price
+ *         checker reads (TWAP window plus its baseline), and with GROW=1 grows the short ones
+ * @dev A pool writes at most one observation per distinct block timestamp, and Base timestamps advance by
+ *      one second (several blocks share each second), so a history of S seconds needs S + 1 slots. A pool
+ *      already at or above the target is left alone, which makes a second grow run send nothing
  * @dev Env: DEPLOY_ENV (default 8453_TESTING), ADDRESSES_PATH (default ./addresses),
  *      POOLS (optional comma-separated pool list, used instead of the token list),
  *      GROW (default 0; non-zero sends the grow, only meaningful under --broadcast)
@@ -25,12 +30,17 @@ import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 contract StockAccountsPoolReadiness is Script {
     string internal constant REGISTRY_NAME = "STOCK_ACCOUNT_REGISTRY";
 
-    /// @notice Seconds per Base block, the rate at which a pool writes observations
-    uint256 internal constant BLOCK_SECONDS = 2;
+    /// @notice Seconds before the TWAP window the price checker compares against (023's BASELINE_WINDOW)
+    uint32 internal constant BASELINE_WINDOW = 1800;
 
-    /// @notice How many times the window's own observation count the ring is sized at
-    uint256 internal constant RING_HEADROOM = 2;
+    uint32 internal baseline = BASELINE_WINDOW;
+    uint128 internal floor = 1e11;
+    uint24 internal maxDeviation = 2000;
+    bool internal legacy;
+    address internal checker;
+    address internal asset;
 
+    StockPoolProbe internal probeHelper = new StockPoolProbe();
     Addresses internal addresses;
     StockAccountsConfig internal configLoader;
 
@@ -43,20 +53,49 @@ contract StockAccountsPoolReadiness is Script {
         configLoader = new StockAccountsConfig(string.concat("./deploy/stock-accounts/", environment, ".json"));
 
         bool grow = vm.envOr("GROW", uint256(0)) != 0;
-        uint32 twapWindow = _twapWindow();
-        uint16 required = _requiredCardinality(twapWindow);
+        _loadSettings();
+        uint32 history = _twapWindow() + baseline;
+        uint16 required = _requiredCardinality(history);
 
         console.log(
-            "twap window: %s seconds, required cardinality: %s",
-            vm.toString(uint256(twapWindow)),
+            "twap window plus baseline: %s seconds, required cardinality: %s",
+            vm.toString(uint256(history)),
             vm.toString(uint256(required))
         );
 
         (string[] memory symbols, address[] memory pools) = _targets();
         require(pools.length != 0, "Pool readiness: no pools to check");
 
+        bool ready = !legacy;
         for (uint256 i = 0; i < pools.length; i++) {
-            _check(symbols[i], ICLPool(pools[i]), twapWindow, required, grow);
+            if (!_check(symbols[i], ICLPool(pools[i]), required, grow)) ready = false;
+        }
+        if (!ready) {
+            console.log(
+                "NOT READY: failed checks or legacy checker; growing capacity alone does not establish readiness"
+            );
+            require(grow, "Pool readiness: NOT READY");
+        }
+    }
+
+    function _loadSettings() internal {
+        if (!addresses.isAddressSet(REGISTRY_NAME)) {
+            console.log("BOOTSTRAP: prospective 023 settings; no live checker certification");
+            asset = addresses.getAddress("USDC");
+            return;
+        }
+        IStockAccountRegistry r = IStockAccountRegistry(addresses.getAddress(REGISTRY_NAME));
+        checker = address(r.priceChecker());
+        asset = r.asset();
+        // Missing or broken getters must never certify the old checker as hardened.
+        try StockAccountPriceChecker(checker).baselineWindow() returns (uint32 b) {
+            baseline = b;
+            floor = StockAccountPriceChecker(checker).minHarmonicLiquidity();
+            maxDeviation = StockAccountPriceChecker(checker).maxTwapDeviationTicks();
+            require(b != 0 && floor != 0 && maxDeviation != 0, "Invalid live checker settings");
+        } catch {
+            legacy = true;
+            console.log("LEGACY/UNREADABLE checker: prospective 023 capacity only; readiness cannot pass");
         }
     }
 
@@ -68,13 +107,11 @@ contract StockAccountsPoolReadiness is Script {
         return configLoader.getConfig().twapWindow;
     }
 
-    /// @notice Observations a window needs at Base's block rate, times the headroom factor
-    /// @dev BLOCK_SECONDS and RING_HEADROOM are both 2 today, so the two cancel and the target equals
-    ///      the window in seconds: 180 for the configured 180-second window. They are named rather than
-    ///      folded away because moving either one is what changes the target
-    function _requiredCardinality(uint32 twapWindow) internal pure returns (uint16) {
-        uint256 required = (uint256(twapWindow) / BLOCK_SECONDS) * RING_HEADROOM;
-        return required > type(uint16).max ? type(uint16).max : uint16(required);
+    /// @notice Slots `observe(history)` needs when every second carries a write, the densest a pool can fill
+    /// @dev Oracle "OLD" requires the oldest slot at or before now - history; with the newest written at now,
+    ///      N slots reach back N - 1 seconds, so N = history + 1: 1,981 for the 180 s window plus 1,800 s baseline
+    function _requiredCardinality(uint32 history) internal pure returns (uint16) {
+        return StockPoolReadiness.requiredCardinality(history);
     }
 
     /// @notice The pools to check: the POOLS override when set, else every PoolTwap entry of the token list
@@ -92,27 +129,49 @@ contract StockAccountsPoolReadiness is Script {
             return (symbols, pools);
         }
 
+        if (addresses.isAddressSet(REGISTRY_NAME)) {
+            IStockAccountRegistry r = IStockAccountRegistry(addresses.getAddress(REGISTRY_NAME));
+            address[] memory tokens = r.allTokens();
+            symbols = new string[](tokens.length);
+            pools = new address[](tokens.length);
+            uint256 count;
+            for (uint256 i; i < tokens.length; i++) {
+                IStockAccountRegistry.TokenConfig memory cfg = r.tokenConfig(tokens[i]);
+                if (
+                    cfg.status == IStockAccountRegistry.TokenStatus.None
+                        || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+                        || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap
+                ) continue;
+                symbols[count] = vm.toString(tokens[i]);
+                pools[count++] = cfg.pool;
+            }
+            assembly ("memory-safe") {
+                mstore(symbols, count)
+                mstore(pools, count)
+            }
+            return (symbols, pools);
+        }
+
         StockAccountsConfig.TokenListEntry[] memory entries = configLoader.loadTokenList();
         symbols = new string[](entries.length);
         pools = new address[](entries.length);
-        uint256 count;
+        uint256 configCount;
         for (uint256 i = 0; i < entries.length; i++) {
             if (keccak256(bytes(entries[i].source)) != keccak256(bytes("PoolTwap"))) continue;
-            symbols[count] = entries[i].symbol;
-            pools[count] = entries[i].pool;
-            count++;
+            symbols[configCount] = entries[i].symbol;
+            pools[configCount] = entries[i].pool;
+            configCount++;
         }
         assembly ("memory-safe") {
-            mstore(symbols, count)
-            mstore(pools, count)
+            mstore(symbols, configCount)
+            mstore(pools, configCount)
         }
     }
 
     /// @notice Reports one pool's ring, grows it when it is short and `grow` is set, then reports whether it
     ///         serves the window
-    /// @dev The observe result is information only: a freshly grown ring still has to fill with blocks,
-    ///      so a "no" right after a grow is expected rather than a failure
-    function _check(string memory symbol, ICLPool pool, uint32 twapWindow, uint16 required, bool grow) internal {
+    /// @dev A freshly grown ring still needs real history; a grow run reports failures without undoing growth.
+    function _check(string memory symbol, ICLPool pool, uint16 required, bool grow) internal returns (bool ready) {
         (,,, uint16 cardinality, uint16 next,) = pool.slot0();
 
         console.log(
@@ -138,14 +197,69 @@ contract StockAccountsPoolReadiness is Script {
             console.log("  grown to %s/%s", vm.toString(uint256(cardinality)), vm.toString(uint256(next)));
         }
 
-        uint32[] memory secondsAgos = new uint32[](2);
-        secondsAgos[0] = twapWindow;
-        secondsAgos[1] = 0;
-
-        try pool.observe(secondsAgos) {
-            console.log("  serves window: yes");
-        } catch {
-            console.log("  serves window: no");
+        ready = next >= required;
+        try probeHelper.check(
+            address(pool), asset, checker, _twapWindow(), baseline, maxDeviation, floor, legacy
+        ) returns (
+            uint256 h, uint256 w, bool certified
+        ) {
+            console.log("  history/window harmonic liquidity", h, w);
+            if (!certified) {
+                ready = false;
+                console.log(
+                    "  CANDIDATE: confirm PoolTwap configuration and quotes in local listing/rotation simulation"
+                );
+            }
+            if (h <= uint256(floor) * 2 || w <= uint256(floor) * 2) console.log("  ALERT: liquidity within 2x floor");
+        } catch (bytes memory reason) {
+            ready = false;
+            console.log("  probe FAILED for pool", address(pool));
+            console.logBytes(reason);
         }
+    }
+}
+
+/// @dev Separate local helper supplies a catchable call boundary without calling the ephemeral script itself.
+contract StockPoolProbe is Script {
+    /// @dev B20's native 0xef code is unsupported by revm. Verify decimals with a pinned node eth_call,
+    ///      then mock only that getter locally; never assume 8 decimals or replace live token code.
+    function check(
+        address pool,
+        address asset,
+        address checker,
+        uint32 window,
+        uint32 baseline,
+        uint24 maxDeviation,
+        uint128 floor,
+        bool legacy
+    ) external returns (uint256, uint256, bool) {
+        address[2] memory pair = [ICLPool(pool).token0(), ICLPool(pool).token1()];
+        for (uint256 i; i < pair.length; i++) {
+            bytes memory code = pair[i].code;
+            if (code.length != 1 || code[0] != 0xef) continue;
+            uint8 decimals = PinnedNativeStockDecimals.read(pair[i]);
+            vm.mockCall(pair[i], abi.encodeCall(IERC20Metadata.decimals, ()), abi.encode(decimals));
+        }
+
+        address t0 = ICLPool(pool).token0();
+        address t1 = ICLPool(pool).token1();
+        require(t0 == asset || t1 == asset, "Pool does not pair registry asset");
+        address token = t0 == asset ? t1 : t0;
+        StockPoolReadiness.requireDecimals(token, asset);
+        (uint256 h, uint256 w) = StockPoolReadiness.probe(pool, window, baseline, maxDeviation, floor);
+        bool certified;
+        if (checker != address(0) && !legacy) {
+            IStockAccountRegistry r = StockAccountPriceChecker(checker).registry();
+            IStockAccountRegistry.TokenConfig memory cfg = r.tokenConfig(token);
+            if (
+                cfg.pool != pool || cfg.source != IStockAccountRegistry.PriceSource.PoolTwap
+                    || cfg.status == IStockAccountRegistry.TokenStatus.None
+                    || cfg.status == IStockAccountRegistry.TokenStatus.Halted
+            ) return (h, w, false);
+            require(StockAccountPriceChecker(checker).getExpectedOut(1e8, token, asset) > 0, "Zero stock quote");
+            require(StockAccountPriceChecker(checker).getExpectedOut(1e6, asset, token) > 0, "Zero asset quote");
+            certified = true;
+        }
+        return (h, w, certified);
     }
 }

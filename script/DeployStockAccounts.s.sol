@@ -47,6 +47,12 @@ contract DeployStockAccounts is Script {
 
     /// @notice Price checker's sequencer grace period, same as proposal 013
     uint256 internal constant SEQUENCER_GRACE_PERIOD = 3600;
+    /// @dev The TWAP window may stray at most 2,000 ticks (~22%) from the 30 minutes before it; the largest genuine 14-day move was 1,371
+    uint32 internal constant BASELINE_WINDOW = 1800;
+    uint24 internal constant MAX_TWAP_DEVIATION_TICKS = 2000;
+    /// @dev Under the sampled 14-day minimum of the 1,980 s history mean (1.37e11; exhaustive 7 days: 1.25e11) and
+    ///      over every full-range floor (largest ANTc's, 9.26e9). The 180 s window dipped below it for PLTRc and AMDc
+    uint128 internal constant MIN_HARMONIC_LIQUIDITY = 1e11;
 
     Addresses internal addresses;
     StockAccountsConfig internal configLoader;
@@ -142,7 +148,10 @@ contract DeployStockAccounts is Script {
             addresses.getAddress(config.asset),
             ISlippagePriceChecker(addresses.getAddress(config.existingPriceChecker)),
             addresses.getAddress("CHAINLINK_L2_SEQUENCER_UPTIME_FEED"),
-            SEQUENCER_GRACE_PERIOD
+            SEQUENCER_GRACE_PERIOD,
+            BASELINE_WINDOW,
+            MAX_TWAP_DEVIATION_TICKS,
+            MIN_HARMONIC_LIQUIDITY
         );
         vm.stopBroadcast();
 

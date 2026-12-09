@@ -3,8 +3,7 @@
 A token joins the stock universe through one admin call on the `StockAccountRegistry`,
 `listToken(token, {Active, PoolTwap, pool, no feed})`, signed by the Mamo multisig. The contract
 checks what it can (the pool is on the router's factory and pairs the asset, the checker can quote
-the token both ways at that moment). It cannot check history, and history is what decides whether
-the pool is safe to price from. `script/stock-accounts/list-token-check.py` runs that history, the
+the token both ways at that moment). Its instantaneous oracle probes do not establish a day of normal trading or enough ring capacity for sustained observation writes. `script/stock-accounts/list-token-check.py` runs that history, the
 identity checks and a Safe simulation, then prints the calldata and writes the Safe Transaction
 Builder file, whatever the verdict.
 
@@ -12,8 +11,7 @@ Builder file, whatever the verdict.
 
 List a token only after its pool has traded normally for at least a full day. The script's
 24 h window is the default gate; a FAIL on any blocking guard means wait and run it again.
-Liquidity size is not the gate: a pool can hold half a million dollars and still have moments with
-nothing in range.
+Both harmonic liquidity guards must also pass: TVL alone does not establish in-range liquidity.
 
 ## Run it
 
@@ -38,7 +36,12 @@ several minutes; most of it is the log scan.
 | runtime bytecode matches a listed token | yes | a look-alike token with the same symbol is not the issuer's |
 | mints come from the listed tokens' minter (same sender key and mint contract) | yes | same reason; bytecode alone does not identify the issuer |
 | pool is on the router's factory and pairs the asset | yes | `listToken` reverts otherwise; checked early so the rest runs on the right pool |
-| `observe(twapWindow)` answers | yes | the checker reverts `InsufficientObservations` on a ring shorter than the window |
+| live `twapWindow`, `baselineWindow`, `minHarmonicLiquidity`, `maxTwapDeviationTicks` readable and nonzero | yes | legacy/pre-023 or unreadable settings cannot certify hardened readiness |
+| stock decimals 8, quote decimals 6 | yes | global raw liquidity floor is calibrated for this pair of decimal scales |
+| `observationCardinalityNext >= window + baseline + 1` | yes | capacity for one write per distinct second; impossible uint16 targets fail instead of clamping |
+| `observe([window + baseline, window, 0])` answers | yes | allocated capacity does not prove populated history |
+| both history and window harmonic means meet live floor; zero-liquidity and deviation checks pass | yes | matches both deliberate checker guards, including signed tick flooring and uint160 wrap |
+| either harmonic mean ≤ 2× live floor | warning | low liquidity headroom; also exposed by the monitor |
 | TWAP within `maxBackendSlippageBps` of spot | yes | a window that already disagrees with spot is being moved |
 | pool age and trading history cover the window | yes | a pool deployed earlier but empty until today has no history to judge |
 | in-range liquidity never reached zero | yes | see below |
@@ -54,14 +57,14 @@ that lands in that moment walks the price to the end of the tick range (tick −
 and that tick stays in the pool's observation ring until the next swap, mint or burn, so the
 `twapWindow` mean tick the price checker reads is wrong for up to the window plus the gap. A pool
 whose LP leaves such moments is not ready to be priced from, which is why a day of history is
-required rather than a snapshot. The checker-side handling of such a window is MOO-1164.
+required rather than a snapshot. The hardened checker refuses zero-liquidity windows and also checks both harmonic means, which catch thin full-range liquidity even when it never reaches zero.
 
 The scan follows every `Mint`, `Burn` and `Swap` of the pool over the window. It seeds the
 in-range liquidity from `slot0` and `liquidity()` at the block before the window opens, adjusts it for every
 position that covers the live tick, and resyncs it at every swap (the `Swap` event carries the
 pool's liquidity). A window where it reaches zero is a FAIL even if no swap landed in it.
 
-## Fixture: ANTc on its first trading day
+## Historical fixture: ANTc on its first trading day
 
 Anthropic listed on Nasdaq on 2026-11-19. The ANTc pool `0x599C…ED15` had existed since 11-16 but
 started trading at 14:34 UTC that day, and its LP bot left fifteen zero-liquidity windows during the
@@ -74,9 +77,7 @@ the time showed no such window over the same 24 h.
 python3 script/stock-accounts/list-token-check.py 0xb20000000000000000000016e38FD364d271Ba28 --to-block 59613837
 ```
 
-must report 15 windows, 7 swaps that ended with zero liquidity, 2 sweeps, and exit 1 with the
-listing calldata still printed. `--recheck` on any of the thirteen tokens listed before ANTc, over
-the same day, must pass.
+was the original legacy history fixture. It is not a hardened-readiness positive control: a pre-023 checker now blocks certification even when short-window history succeeds. Historical zero-liquidity classifications above predate the corrected full-range-floor analysis; see [current calibration](STOCK_ACCOUNT_PRICE_CHECKER.md#liquidity-guards-moo-1164). Use synthetic boundary fixtures (`make stock-list-check-unit`) for routine defensive verification.
 
 ## After the Safe executes
 
@@ -89,3 +90,42 @@ Then, outside the contracts: the backend treats a feedless token as frozen while
 shut, sizes its clips from the "largest clip inside the slippage cap" line, and adds the token to
 the spec's table; accounts that add it need `approveCowRelayer(token)` before their first order;
 the app and docs lists gain the token.
+
+## Continuous read-only monitoring
+
+Run `python3 script/stock-accounts/monitor-pool-liquidity.py` from this checkout with `BASE_RPC_URL` exported.
+For a reproducible snapshot:
+
+```bash
+python3 script/stock-accounts/monitor-pool-liquidity.py --to-block 64405000
+```
+
+Each run pins all reads to one block and enumerates live non-halted PoolTwap tokens from the registry.
+JSON lines contain token/pool, checker, block, ring sizes, both harmonic means and live floor. Alert when
+**either mean is ≤ 2× floor**, either checker quote fails, or a readiness guard fails. The three liquidity/
+deviation error names are `ZeroLiquidityInWindow`, `TwapDeviatesFromBaseline`, `LiquidityBelowFloor`;
+`InsufficientObservations` and unknown quote failures also prevent a healthy result. Exit codes: **0** healthy,
+**1** alert, **2** incomplete (RPC/read failure, legacy checker, or no eligible pools). Configure the existing
+operator scheduler to invoke Python directly every minute, capture stdout as JSONL, and retain its exit status.
+Do not schedule through `make`: make maps recipe failures to its own exit code (typically 2).
+`make stock-pool-monitor` is interactive convenience only. Page on nonzero Python exit; no transactions or
+notification messages are sent by this tool. A one-minute sample cannot reconstruct every intervening
+failure. Inspect backend quote-revert telemetry alongside these snapshots.
+
+Before 023, missing hardened getters produce INCOMPLETE, not a claim that legacy pricing enforces the guards.
+The Solidity readiness/grow tool can report prospective 023 targets for legacy/bootstrap deployments, but
+legacy readiness remains a failure. Re-run after growth and after checker activation: ring allocation alone
+is not proof of history or priceability. Chainlink entries are outside these PoolTwap calibration checks.
+
+For native B20 tokens (`0xef` code), the Solidity script verifies `decimals()` through a node `eth_call`
+at the same pinned block, then mocks only that getter inside the local simulation. It does not assume
+8 decimals or replace live code. An unavailable node read fails the pool. Python uses node execution
+directly and needs no simulation stand-in.
+
+`list-token-check.py TOKEN --recheck` dispatches by live registry source. Chainlink rechecks need no
+pool, router factory, quoter, stock bytecode match or hardened PoolTwap getters. They check token/registry
+eligibility, configured feed and both live checker quotes using actual decimals; the checker enforces
+feed and sequencer validity. PoolTwap rechecks retain pool history and liquidity checks.
+
+RPC transport failures, timeouts and missing quote responses mean INCOMPLETE/2, including when only
+one direction fails. A genuine EVM revert means ALERT/1; revert data is retained for named errors.
