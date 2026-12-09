@@ -45,9 +45,17 @@ interface ISafeVersion {
 ///      and ANTc itself, can only be simulated against a real node. Self-forks at a pinned block, so it runs
 ///      without --fork-url.
 contract SAeroFeesToDropIntegrationTest is Test {
-    /// @dev After f-mamo 007 enabled the first module and the first claims ran (68,219,461), with fees accrued
-    ///      again on every manager below
-    uint256 internal constant PINNED_BLOCK = 68_228_000;
+    /// @dev After the last claim through the first module (68,280,518), so the Safe holds everything 008 moves,
+    ///      with fees accrued again on every manager below
+    uint256 internal constant PINNED_BLOCK = 68_286_000;
+
+    /// @dev What the first module's claims paid the Safe, as 008 moves it
+    uint256 internal constant CLAIMED_USDC = 183_133_936;
+    uint256 internal constant CLAIMED_CBBTC = 111_244;
+    uint256 internal constant CLAIMED_ETH = 46_935_130_756_281_885;
+    uint256 internal constant CLAIMED_NVDAC = 46_167_208;
+    uint256 internal constant CLAIMED_ANTC = 12_218_981;
+    address internal constant NVDAC = 0xb20000000000000000000078ee7ce2fE4908108C;
 
     /// @dev Allocated to the three managers below, among others
     uint256 internal constant TOKEN_ID = 29_499;
@@ -120,6 +128,8 @@ contract SAeroFeesToDropIntegrationTest is Test {
 
         proposal = new SAeroFeesToDrop();
         proposal.setAddresses(addresses);
+        dropBeforeBatch = _balances(address(drop));
+        safeBeforeBatch = _balances(safe);
         _execute();
     }
 
@@ -158,6 +168,33 @@ contract SAeroFeesToDropIntegrationTest is Test {
         assertEq(route[1].pool, addresses.getAddress("USDC_MAMO_CL_POOL"), "USDC/MAMO pool");
 
         assertFalse(stakingRegistry.hasRole(stakingRegistry.BACKEND_ROLE(), safe), "F-MAMO gave the role back");
+    }
+
+    function test_proposal_movesWhatTheFirstModuleClaimedToTheDrop() public view {
+        Balances memory dropAfter = _balances(address(drop));
+        Balances memory safeAfter = _balances(safe);
+
+        assertEq(dropAfter.usdc - dropBeforeBatch.usdc, CLAIMED_USDC, "drop USDC");
+        assertEq(dropAfter.cbBtc - dropBeforeBatch.cbBtc, CLAIMED_CBBTC, "drop cbBTC");
+        assertEq(dropAfter.weth - dropBeforeBatch.weth, CLAIMED_ETH, "drop WETH, wrapped from the Safe's ETH");
+        assertEq(dropAfter.eth, dropBeforeBatch.eth, "the drop is sent no ETH");
+
+        // Exactly the claimed amounts leave the Safe: it holds treasury funds in the same tokens
+        assertEq(safeBeforeBatch.usdc - safeAfter.usdc, CLAIMED_USDC, "Safe USDC");
+        assertEq(safeBeforeBatch.cbBtc - safeAfter.cbBtc, CLAIMED_CBBTC, "Safe cbBTC");
+        assertEq(safeBeforeBatch.eth - safeAfter.eth, CLAIMED_ETH, "Safe ETH");
+        assertEq(safeAfter.weth, safeBeforeBatch.weth, "Safe WETH");
+        assertGt(safeAfter.usdc, 0, "the Safe keeps its own USDC");
+        assertGt(safeAfter.eth, 0, "the Safe keeps its own ETH");
+
+        // VVV is not a token the drop pays out
+        assertEq(safeAfter.vvv, safeBeforeBatch.vvv, "Safe VVV");
+        assertEq(dropAfter.vvv, dropBeforeBatch.vvv, "drop VVV");
+
+        // The stocks are stand-ins here (revm cannot execute them), which shows the calls the batch makes
+        assertEq(IERC20(NVDAC).balanceOf(address(drop)), CLAIMED_NVDAC, "drop NVDAc");
+        assertEq(IERC20(NVDAC).balanceOf(safe), 0, "Safe NVDAc stand-in");
+        assertEq(IERC20(stock).balanceOf(address(drop)), CLAIMED_ANTC, "drop ANTc");
     }
 
     /// @dev The proposal refuses to enable a recorded module whose code is not this repository's
@@ -318,6 +355,9 @@ contract SAeroFeesToDropIntegrationTest is Test {
 
     // ─── helpers ─────────────────────────────────────────────────────────────────────────────────
 
+    Balances internal dropBeforeBatch;
+    Balances internal safeBeforeBatch;
+
     struct Balances {
         uint256 eth;
         uint256 weth;
@@ -368,7 +408,8 @@ contract SAeroFeesToDropIntegrationTest is Test {
         proposal.deploy();
         module = SAeroFeeClaimModuleV2(payable(addresses.getAddress("SAERO_FEE_CLAIM_MODULE_V2")));
 
-        _run(proposal, 8);
+        // 8 for the modules and ANTc, 12 token transfers, and the ETH wrapped and sent
+        _run(proposal, 22);
 
         vm.etch(safe, safeCode);
     }

@@ -19,7 +19,9 @@ import {ISafe} from "@interfaces/ISafe.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 import {ISwapRouter} from "@interfaces/ISwapRouter.sol";
+import {WETH9} from "@interfaces/IWETH.sol";
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IERC20Metadata} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Metadata.sol";
 
 import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
@@ -28,7 +30,8 @@ import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
  * @title SAeroFeesToDrop
  * @notice F-MAMO batch that sends the sAERO fees to the Mamo Drop: replaces {SAeroFeeClaimModule}, which pays the
  *         Safe, with {SAeroFeeClaimModuleV2}, which pays the drop every token the drop pays out and the Safe the
- *         rest, and makes ANTc, a stock the fees are paid in, a token the drop pays out as it is.
+ *         rest, makes ANTc, a stock the fees are paid in, a token the drop pays out as it is, and moves to the
+ *         drop what the first module claimed to the Safe.
  * @dev Paying a token out as it is takes four listings: a MultiRewards reward token distributed by the drop, the
  *      drop's reward list, and the staking registry's reward token and its route to MAMO. Without the last two a
  *      staking account receives the token and can neither withdraw nor compound it. The registry lists through
@@ -38,6 +41,10 @@ import {MockERC20Decimals} from "@test/mocks/MockERC20Decimals.sol";
  *      now, so check its history before signing.
  *      An approval or an operator on a sAERO NFT bypasses the module and can claim to any address, so {validate}
  *      checks every NFT the Safe holds has neither.
+ *      The amounts moved are exactly what the first module's 135 claims paid the Safe, summed from their receipts
+ *      (blocks 68,215,524 to 68,280,518: the four runs of 2026-12-09). The Safe holds treasury funds in the same
+ *      tokens, so nothing is moved by balance. VVV, which the drop neither pays out nor can swap, stays in the Safe.
+ *      A claim through the first module after block 68,280,518 is not covered: the next is due 2026-12-16 20:00 UTC.
  */
 contract SAeroFeesToDrop is MultisigProposal {
     string internal constant MODULE_KEY = "SAERO_FEE_CLAIM_MODULE_V2";
@@ -50,6 +57,23 @@ contract SAeroFeesToDrop is MultisigProposal {
     uint256 internal constant REWARDS_DURATION = 7 days;
 
     uint8 internal constant STOCK_DECIMALS = 8;
+
+    /// @notice The ETH the first module's claims paid the Safe, which the protocol sends in place of WETH
+    uint256 internal constant CLAIMED_ETH = 46_935_130_756_281_885;
+
+    /// @dev A token the first module's claims paid the Safe, and how much of it
+    struct ClaimedFee {
+        string symbol;
+        address token;
+        uint256 amount;
+    }
+
+    /// @dev Balances before the batch, recorded by {preBuildMock} so {validate} can check the batch moved exactly
+    ///      the claimed amounts. Unset when {validate} runs on its own against the executed batch.
+    bool internal _balancesRecorded;
+    uint256 internal _safeEthBefore;
+    mapping(address token => uint256) internal _safeBefore;
+    mapping(address token => uint256) internal _dropBefore;
 
     /// @dev The head of a Safe's module list
     address internal constant SENTINEL_MODULES = address(0x1);
@@ -131,7 +155,26 @@ contract SAeroFeesToDrop is MultisigProposal {
         assertFalse(stakingRegistry.hasRole(stakingRegistry.BACKEND_ROLE(), safe), "F-MAMO already has BACKEND_ROLE");
         assertFalse(stakingRegistry.paused(), "The staking registry is paused");
 
-        _standInForNodeNativeToken(stock);
+        // The fees to move. Every token but ANTc, which this batch lists, is one the drop already pays out.
+        address weth = addresses.getAddress("WETH");
+        ClaimedFee[] memory fees = _claimedFees();
+        assertTrue(drop.isRewardToken(weth), "The drop should pay out WETH");
+        assertGe(safe.balance, CLAIMED_ETH, "F-MAMO holds less ETH than was claimed");
+        for (uint256 i = 0; i < fees.length; i++) {
+            address token = fees[i].token;
+            if (token != stock) {
+                assertTrue(drop.isRewardToken(token), string.concat("The drop should pay out ", fees[i].symbol));
+            }
+            _standInForNodeNativeToken(fees[i], safe);
+
+            uint256 held = IERC20(token).balanceOf(safe);
+            assertGe(held, fees[i].amount, string.concat("F-MAMO holds less than was claimed of ", fees[i].symbol));
+            _safeBefore[token] = held;
+            _dropBefore[token] = IERC20(token).balanceOf(address(drop));
+        }
+        _dropBefore[weth] = IERC20(weth).balanceOf(address(drop));
+        _safeEthBefore = safe.balance;
+        _balancesRecorded = true;
     }
 
     function build() public override buildModifier(addresses.getAddress("F-MAMO")) {
@@ -156,6 +199,16 @@ contract SAeroFeesToDrop is MultisigProposal {
         stakingRegistry.addRewardToken(stock, pool);
         stakingRegistry.setRoute(stock, _stockRoute(pool));
         stakingRegistry.revokeRole(backendRole, safe);
+
+        // 4. What the first module claimed to the Safe goes to the drop. The ETH goes wrapped: the drop pays out
+        //    WETH and cannot receive ETH.
+        ClaimedFee[] memory fees = _claimedFees();
+        for (uint256 i = 0; i < fees.length; i++) {
+            IERC20(fees[i].token).transfer(drop, fees[i].amount);
+        }
+        WETH9 weth = WETH9(addresses.getAddress("WETH"));
+        weth.deposit{value: CLAIMED_ETH}();
+        weth.transfer(drop, CLAIMED_ETH);
     }
 
     function simulate() public override {
@@ -196,6 +249,30 @@ contract SAeroFeesToDrop is MultisigProposal {
             stakingRegistry.hasRole(stakingRegistry.BACKEND_ROLE(), addresses.getAddress("STRATEGY_MULTICALL")),
             "The backend should keep BACKEND_ROLE"
         );
+
+        // Everything moved is a token the drop pays out, and the batch moved exactly what was claimed
+        address weth = addresses.getAddress("WETH");
+        ClaimedFee[] memory fees = _claimedFees();
+        assertTrue(DropAutomationV2(drop).isRewardToken(weth), "The drop pays out WETH");
+        for (uint256 i = 0; i < fees.length; i++) {
+            address token = fees[i].token;
+            assertTrue(DropAutomationV2(drop).isRewardToken(token), string.concat("The drop pays out ", fees[i].symbol));
+            if (!_balancesRecorded) continue;
+            assertEq(
+                IERC20(token).balanceOf(drop) - _dropBefore[token],
+                fees[i].amount,
+                string.concat("Drop received ", fees[i].symbol)
+            );
+            assertEq(
+                _safeBefore[token] - IERC20(token).balanceOf(safe),
+                fees[i].amount,
+                string.concat("F-MAMO sent ", fees[i].symbol)
+            );
+        }
+        if (_balancesRecorded) {
+            assertEq(IERC20(weth).balanceOf(drop) - _dropBefore[weth], CLAIMED_ETH, "Drop received WETH");
+            assertEq(_safeEthBefore - safe.balance, CLAIMED_ETH, "F-MAMO sent ETH");
+        }
 
         // Either of these could claim a token's rewards to another address without the module
         ISAeroLeafVoter leafVoter = ISAeroLeafVoter(
@@ -245,14 +322,34 @@ contract SAeroFeesToDrop is MultisigProposal {
         revert("Module is not on the Safe");
     }
 
-    /// @dev `addReward` reads `decimals()`, which revm cannot execute on a B20 stock (code 0xEF). The stand-in only
-    ///      lets the call be recorded; the Safe sends the same calldata to the real token.
-    function _standInForNodeNativeToken(address token) internal {
-        bytes memory code = token.code;
+    /// @notice What the first module's claims paid the Safe in each token the drop pays out, in base units
+    function _claimedFees() internal view returns (ClaimedFee[] memory fees) {
+        fees = new ClaimedFee[](12);
+        fees[0] = ClaimedFee("USDC", addresses.getAddress("USDC"), 183_133_936);
+        fees[1] = ClaimedFee("cbBTC", addresses.getAddress("cbBTC"), 111_244);
+        fees[2] = ClaimedFee("ANTc", addresses.getAddress(STOCK_KEY), 12_218_981);
+        fees[3] = ClaimedFee("NVDAc", 0xb20000000000000000000078ee7ce2fE4908108C, 46_167_208);
+        fees[4] = ClaimedFee("AMZNc", 0xb200000000000000000000d9192b6B456483C2E8, 6_607_272);
+        fees[5] = ClaimedFee("GOOGLc", 0xb2000000000000000000002D0BA3164cc74f58B7, 5_662_773);
+        fees[6] = ClaimedFee("SPCXc", 0xb2000000000000000000007b9fcbd005511aCBd5, 3_743_970);
+        fees[7] = ClaimedFee("MSTRc", 0xb2000000000000000000004884b426556b92883d, 1_195_250);
+        fees[8] = ClaimedFee("TSLAc", 0xb2000000000000000000001e800a7f5189430cD0, 986_162);
+        fees[9] = ClaimedFee("METAc", 0xb2000000000000000000008bC8786B856E61707C, 867_680);
+        fees[10] = ClaimedFee("SNDKc", 0xb200000000000000000000397293Cb8cda9a10c5, 704_606);
+        fees[11] = ClaimedFee("MUc", 0xb200000000000000000000Fd2f87532B90095211, 576_660);
+    }
+
+    /// @dev revm cannot execute a B20 stock (code 0xEF), and the batch reads ANTc's `decimals()` and transfers
+    ///      every stock. The stand-in only lets those calls be recorded; the Safe sends the same calldata to the
+    ///      real token. It is given the claimed amount, because the Safe's real balance cannot be read here:
+    ///      check the stock balances on a node before signing.
+    function _standInForNodeNativeToken(ClaimedFee memory fee, address holder) internal {
+        bytes memory code = fee.token.code;
         if (code.length != 1 || code[0] != 0xEF) return;
 
-        vm.etch(token, address(new MockERC20Decimals(STOCK_KEY, STOCK_DECIMALS)).code);
-        assertEq(IERC20Metadata(token).decimals(), STOCK_DECIMALS, "Stand-in decimals");
+        vm.etch(fee.token, address(new MockERC20Decimals(fee.symbol, STOCK_DECIMALS)).code);
+        assertEq(IERC20Metadata(fee.token).decimals(), STOCK_DECIMALS, "Stand-in decimals");
+        MockERC20Decimals(fee.token).mint(holder, fee.amount);
     }
 
     function _initializeAddresses() internal {
