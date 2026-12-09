@@ -638,5 +638,20 @@
     "addr": "0x43205839db92D80549Ce267258D4e534bd2aFd17",
     "name": "STOCK_ACCOUNT_STRATEGY_FACTORY",
     "isContract": true
+  },
+  {
+    "addr": "0x49d7d4f17Ec56Ef8fA04E464AF5D1A4942CC31e6",
+    "name": "SAERO_VOTER",
+    "isContract": true
+  },
+  {
+    "addr": "0xBF7977E1521e9a3032bf7243Ee4712f311f13915",
+    "name": "SAERO_VOTING_ESCROW",
+    "isContract": true
+  },
+  {
+    "addr": "0x8B27c0E1ded50995C61FE7AB7DAcB09f6ebc3973",
+    "name": "SAERO_FEE_CLAIM_MODULE",
+    "isContract": true
   }
 ]

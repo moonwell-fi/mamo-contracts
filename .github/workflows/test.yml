@@ -670,6 +670,33 @@ jobs:
       - name: Run v1 drop module tests
         run: make rewards-distributor-module
 
+  saero-fee-claim-module:
+    name: sAERO Fee Claim Module Tests
+    runs-on: ubuntu-latest
+    needs: setup
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install Node.js dependencies
+        run: npm ci
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.7.1
+
+      # Self-forking Base test; BASE_RPC_URL comes from the workflow-level env.
+      - name: Run sAERO fee claim module tests (f-mamo 007, on a Base fork)
+        run: make saero-fee-claim-module
+
   stock-drop-setup:
     name: Stock Drop Proposal Tests
     runs-on: ubuntu-latest
