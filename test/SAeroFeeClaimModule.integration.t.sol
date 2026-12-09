@@ -17,7 +17,7 @@ import {IERC721} from "@openzeppelin/contracts/token/ERC721/IERC721.sol";
 
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
-interface ISAeroVotingRewardsManager {
+interface ISAeroEarned {
     function earnedFees(uint256 tokenId, uint256 maxCheckpoints) external view returns (uint256, uint256);
 
     function earnedIncentives(uint256 tokenId, uint256 programId, uint256 maxCheckpoints)
@@ -156,11 +156,10 @@ contract SAeroFeeClaimModuleIntegrationTest is Test {
     }
 
     function test_claimRewards_paysTheSafe() public {
-        (uint256 wethA, uint256 usdcA) = ISAeroVotingRewardsManager(WETH_USDC_MANAGER).earnedFees(TOKEN_ID, 1000);
-        (uint256 usdcB, uint256 cbBtcB) = ISAeroVotingRewardsManager(USDC_CBBTC_MANAGER).earnedFees(TOKEN_ID, 1000);
-        (uint256 wethC, uint256 cbBtcC) = ISAeroVotingRewardsManager(WETH_CBBTC_MANAGER).earnedFees(TOKEN_ID, 1000);
-        uint256 usdcIncentive =
-            ISAeroVotingRewardsManager(WETH_USDC_MANAGER).earnedIncentives(TOKEN_ID, USDC_INCENTIVE_PROGRAM, 1000);
+        (uint256 wethA, uint256 usdcA) = ISAeroEarned(WETH_USDC_MANAGER).earnedFees(TOKEN_ID, 1000);
+        (uint256 usdcB, uint256 cbBtcB) = ISAeroEarned(USDC_CBBTC_MANAGER).earnedFees(TOKEN_ID, 1000);
+        (uint256 wethC, uint256 cbBtcC) = ISAeroEarned(WETH_CBBTC_MANAGER).earnedFees(TOKEN_ID, 1000);
+        uint256 usdcIncentive = ISAeroEarned(WETH_USDC_MANAGER).earnedIncentives(TOKEN_ID, USDC_INCENTIVE_PROGRAM, 1000);
         assertGt(wethA + wethC, 0, "WETH fees accrued at the pin");
         assertGt(usdcA + usdcB, 0, "USDC fees accrued at the pin");
         assertGt(cbBtcB + cbBtcC, 0, "cbBTC fees accrued at the pin");
@@ -191,7 +190,7 @@ contract SAeroFeeClaimModuleIntegrationTest is Test {
         assertEq(sAero.ownerOf(TOKEN_ID), safe, "the Safe keeps the NFT");
         assertEq(ISafe(safe).nonce(), nonceBefore, "a module call does not use a Safe nonce");
 
-        (uint256 wethLeft, uint256 usdcLeft) = ISAeroVotingRewardsManager(WETH_USDC_MANAGER).earnedFees(TOKEN_ID, 1000);
+        (uint256 wethLeft, uint256 usdcLeft) = ISAeroEarned(WETH_USDC_MANAGER).earnedFees(TOKEN_ID, 1000);
         assertEq(wethLeft + usdcLeft, 0, "nothing left to claim on a claimed manager");
     }
 

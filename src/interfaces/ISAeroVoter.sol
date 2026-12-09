@@ -38,6 +38,10 @@ interface ISAeroVoter {
 interface ISAeroVotingEscrow {
     function ownerOf(uint256 tokenId) external view returns (address);
 
+    function balanceOf(address owner) external view returns (uint256);
+
+    function tokenOfOwnerByIndex(address owner, uint256 index) external view returns (uint256);
+
     function getApproved(uint256 tokenId) external view returns (address);
 
     function VOTER() external view returns (address);
@@ -67,4 +71,23 @@ interface ISAeroLeafVoter {
 interface ISAeroFactoryRegistry {
     /// @notice The gauge of a voting rewards manager, zero when the manager is not registered
     function rewardsToGauge(address votingRewardsManager) external view returns (address);
+}
+
+/// @notice A gauge's voting rewards manager, which pays a token's share of the pool's fees and of incentive programs
+interface ISAeroVotingRewardsManager {
+    struct IncentiveProgram {
+        address token;
+        uint256 amount;
+        uint256 rate;
+        uint48 start;
+        uint48 end;
+        address creator;
+    }
+
+    /// @notice The pool tokens fees are paid in. The wrapped native token is paid out as native ETH.
+    function token0() external view returns (address);
+
+    function token1() external view returns (address);
+
+    function incentive(uint256 programId) external view returns (IncentiveProgram memory);
 }
