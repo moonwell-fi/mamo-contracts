@@ -58,7 +58,7 @@ deployed. The paused v1 system is kept under `STOCK_ACCOUNT_*_DEPRECATED`, which
 5. admin: `MamoStrategyRegistry.whitelistImplementation(impl, strategyTypeId)` — the id comes from the
    deploy config (ids 1-5 are taken on Base and 6 is reserved for the leveraged-Aero account; both
    deploy configs now say **7**, the id proposal 019 redeploys under)
-6. `StockAccountStrategyFactory(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY`
+6. `StockAccountStrategyFactoryV2(...)` — recorded as `STOCK_ACCOUNT_STRATEGY_FACTORY` (proposal 024)
 7. admin: `MamoStrategyRegistry.grantRole(BACKEND_ROLE, factory)` so the factory can call `addStrategy`
 8. every entry of `config/stock-accounts/8453.json`, in two parts:
    - **8a**, only for a `Chainlink` entry: admin calls on `existingPriceChecker` —
@@ -232,17 +232,18 @@ settlement.
 external-audit fixes under strategy type id **7** and retires v1. v1 accounts are not upgraded. It
 reads `deploy/stock-accounts/8453_PROD-019.json` and `config/stock-accounts/8453-018.json` (the twelve
 PoolTwap stocks on the pools they executed with, frozen when proposal 021 moved them to Slipstream V3). Its contracts were deployed on 2026-10-19 (Base blocks 52,827,362 to 52,827,366) and
-hold the unsuffixed keys `STOCK_ACCOUNT_REGISTRY`, `STOCK_ACCOUNT_PRICE_CHECKER`,
-`STOCK_ACCOUNT_STRATEGY_IMPL` and `STOCK_ACCOUNT_STRATEGY_FACTORY`. The v1 contracts moved to the same
-names with a `_DEPRECATED` suffix; the batch acts on them too.
+hold the unsuffixed keys `STOCK_ACCOUNT_REGISTRY`, `STOCK_ACCOUNT_PRICE_CHECKER` and
+`STOCK_ACCOUNT_STRATEGY_IMPL`. Its factory held `STOCK_ACCOUNT_STRATEGY_FACTORY` until proposal 024 moved
+that key to factory V2; it is now `STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2`. The v1 contracts moved to
+the same names with a `_DEPRECATED` suffix; the batch acts on them too.
 
 The batch, all from `MAMO_MULTISIG`, in order:
 
 1. `STOCK_ACCOUNT_REGISTRY.setPriceChecker(STOCK_ACCOUNT_PRICE_CHECKER)`
 2. `MAMO_STRATEGY_REGISTRY.whitelistImplementation(STOCK_ACCOUNT_STRATEGY_IMPL, 7)`
-3. `MAMO_STRATEGY_REGISTRY.grantRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY)`
+3. `MAMO_STRATEGY_REGISTRY.grantRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2)`
 4. `MAMO_STRATEGY_REGISTRY.revokeRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED)` (the v1 factory)
-5. `STOCK_ACCOUNT_STRATEGY_FACTORY.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
+5. `STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
 6-17. `STOCK_ACCOUNT_REGISTRY.listToken(...)` for the twelve stocks
 18. `STOCK_ACCOUNT_REGISTRY_DEPRECATED.setOrderSigner(0x000000000000000000000000000000000000dEaD)`
 19. `STOCK_ACCOUNT_REGISTRY_DEPRECATED.pause()` (`GUARDIAN_ROLE`, which `MAMO_MULTISIG` holds on PROD)
@@ -303,6 +304,79 @@ from the stock registry at that moment. 017 enforces this: its deploy reverts un
 every stock on its pool in `config/stock-accounts/8453.json`, i.e. until 021 has executed.
 
 The fork rehearsal is `test/StockAccountRepoint.integration.t.sol` (`make stock-accounts-repoint`).
+
+## Mainnet: proposal 024
+
+`multisig/mamo-multisig/024_DeployStockAccountStrategyFactoryV2.sol` lets a user hold more than one stock
+account. It deploys `StockAccountStrategyFactoryV2` as `STOCK_ACCOUNT_STRATEGY_FACTORY`: same
+implementation, same type id 7 and the previous factory's functions, plus a per-user cap and getters that list
+each role's holders. Every `createStrategyForUser` opens a new account. The
+factory counts each user's accounts and salts the next one with that count, so `computeStrategyAddress(user)`
+returns where the user's next account will go. Accounts the previous factory created are not touched and stay
+found through `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)`; V2 never predicts them, because a CREATE2
+address depends on the factory that deploys it.
+
+**Executed.** The factory was deployed on 2026-12-08 at `0x43205839db92D80549Ce267258D4e534bd2aFd17`
+(block 67,856,676), and the batch executed on 2026-12-09 at block 68,226,261. Since then the factory holds
+the plain key `STOCK_ACCOUNT_STRATEGY_FACTORY`, and the previous factory `0x54fa…D144` holds
+`STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2` (`_DEPRECATED` is the v1 factory's).
+
+The batch, all from `MAMO_MULTISIG`, in order:
+
+1. `MAMO_STRATEGY_REGISTRY.grantRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY)`
+2. `MAMO_STRATEGY_REGISTRY.revokeRole(BACKEND_ROLE, STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2)` (the previous factory)
+3. `STOCK_ACCOUNT_STRATEGY_FACTORY.grantRole(BACKEND_ROLE, MAMO_BACKEND)` (the mamo-queues app)
+
+The constructor gives `STRATEGY_MULTICALL` the factory's `BACKEND_ROLE`, so both factories end with the
+same holders. A scan of every `RoleGranted` and `RoleRevoked` log on the previous factory, from before its
+deployment to block 67,427,872, finds only those two. The fork rehearsal is
+`test/StockAccountFactoryV2.integration.t.sol` (`make stock-factory-v2`).
+
+The calls are the same as on the previous factory, but they mean something different:
+
+- `createStrategyForUser` always opens a new account. Nothing reverts with `StrategyAlreadyExists` any
+  more, so a repeated call opens a second account.
+- `computeStrategyAddress(user)` names the user's next account, never an existing one.
+- `strategiesCreated(user)` counts the accounts this factory created for the user, not the accounts the
+  user holds. Transfers do not move it.
+- Creation stops at `maxStrategiesPerUser()` accounts per user, 10 at deployment. The Safe changes it with
+  `setMaxStrategiesPerUser`, and 0 stops all creation. It caps `strategiesCreated`, so transferring an
+  account away does not free a slot. A create past the cap reverts with `StrategyLimitReached(user)`, which
+  the app and backend show instead of the old `StrategyAlreadyExists`.
+- A user's accounts are listed by `MAMO_STRATEGY_REGISTRY.getUserStrategies(user)` filtered on type id 7.
+  That also covers accounts from the previous factory and accounts received by transfer. An indexer keys
+  on the `strategy` field of `StrategyCreated`, since `user` now repeats.
+
+**Before 024 is signed**, the app and the backend have released versions that:
+
+- list a user's accounts from the registry, as above;
+- take a new account's address from the create call's return value or its `StrategyCreated` event;
+- cannot create twice by mistake. The app disables creating until the transaction lands. The backend
+  reads `strategiesCreated(user)` before a create and again before any retry, and never lets the user's own
+  create and the queues app's create both fire for one user;
+- switch to the new factory when the batch executes. From that block the previous factory refuses to
+  create, and before it V2 does.
+
+**Building the payload**, once the factory is deployed and recorded in the book:
+
+- Build from the commit that deployed the factory, with the same Foundry version (CI's pinned v1.7.1).
+  `preBuildMock` deploys a twin and requires the recorded factory to have the same code. The compiler's
+  metadata hash covers every imported source and the compiler settings, so a later edit or another
+  compiler build fails the run.
+- `cast code MAMO_BACKEND` is empty. An EIP-7702 delegation fails `preBuildMock`, and the rehearsal cannot
+  show it, because it clears the code at every EOA in the book.
+- The registry's `BACKEND_ROLE` members are, by index: `STRATEGY_MULTICALL`, `WETH_STRATEGY_FACTORY`,
+  `cbBTC_STRATEGY_FACTORY`, the previous stock factory, the staking V2 factory `0x0Ce2…ab8d`,
+  `USDC_STRATEGY_FACTORY`. This is the set the rehearsal pins, and after the batch V2 holds index 3. If
+  the set has changed, re-pin the rehearsal.
+- The Safe has made no `grantRole` on the previous factory since block 67,427,872. Only the Safe can
+  grant there, so this keeps the holder scan current.
+
+**After execution**, 024 cannot run against the chain again: `validate()` needs the snapshot `preBuildMock`
+takes, and `preBuildMock` requires the previous factory to still hold the registry role. Check the result by
+reading it directly: the registry's `BACKEND_ROLE` count is still 6, index 0 is still `STRATEGY_MULTICALL`,
+the factory holds the role and the previous one does not, and the factory's `getRoleMembers` lists the Safe as
+its only admin and `STRATEGY_MULTICALL` and `MAMO_BACKEND` as its backends.
 
 ## Configuration
 
