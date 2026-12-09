@@ -346,7 +346,7 @@ contract StockDropSetupTest is Test {
     /// @dev Created by the live v2 factory the app uses
     function _proveStockAccountPaysDropAutomation() internal returns (address) {
         StockAccountStrategyFactory factory =
-            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2"));
         address drop = addresses.getAddress("DROP_AUTOMATION_V2");
         IERC20 usdc = IERC20(addresses.getAddress("USDC"));
 
