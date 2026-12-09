@@ -668,5 +668,10 @@
     "addr": "0xb20000000000000000000016e38FD364d271Ba28",
     "name": "ANTc",
     "isContract": true
+  },
+  {
+    "addr": "0x3f3C7AB35A654b5A97f1F3F6Af5a638B5D78698a",
+    "name": "SAERO_FEE_CLAIM_MODULE_V2",
+    "isContract": true
   }
 ]
