@@ -17,8 +17,10 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 MIN_TICK, MAX_TICK = -887272, 887272
 TOPIC_SWAP = "0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67"
@@ -27,6 +29,7 @@ TOPIC_BURN = "0x0c396cd989a39f4459b5fa1aed6a9a8dcdbc45908acfd67e028cd568da98982c
 TOPIC_TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 ZERO = "0x0000000000000000000000000000000000000000"
 ZERO_WORD = "0x" + "0" * 64
+MINT_SETTLE = 100_000  # blocks scanned below a token's newest mint before the mint guard stops looking for more (~5.5 h on Base)
 SAFE_TX_BUILDER_VERSION = "1.18.0"
 MULTISIG_BOOK_NAME = "MAMO_MULTISIG"
 
@@ -36,16 +39,20 @@ class Rpc:
     def __init__(self, url):
         self.url = url
         self.calls = 0
+        self._lock = threading.Lock()
 
     def __call__(self, method, params, tries=5):
         body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
         last = None
         for attempt in range(tries):
             try:
-                req = urllib.request.Request(self.url, data=body, headers={"Content-Type": "application/json"})
+                # Cloudflare in front of the RPC refuses Python's default User-Agent (error 1010), so name ourselves.
+                req = urllib.request.Request(self.url, data=body, headers={
+                    "Content-Type": "application/json", "User-Agent": "mamo-list-token-check/1.0"})
                 with urllib.request.urlopen(req, timeout=120) as resp:
                     out = json.load(resp)
-                self.calls += 1
+                with self._lock:
+                    self.calls += 1
                 if "error" in out:
                     raise RpcError(out["error"])
                 return out["result"]
@@ -56,8 +63,19 @@ class Rpc:
                 last = e
             except Exception as e:  # noqa: BLE001 - transport errors are retried, nothing else is swallowed
                 last = e
-            time.sleep(1.5 * (attempt + 1))
+            if attempt + 1 < tries:
+                time.sleep(1.5 * (attempt + 1))
+        if isinstance(last, RpcError):
+            raise last  # keep the JSON-RPC payload so the caller can tell a range refusal from a transport error
         raise RpcError("rpc %s failed after %d tries: %s" % (method, tries, type(last).__name__))
+
+
+def is_range_error(e):
+    """eth_getLogs refused for span, not for a transient reason (erpc -32012 or a 'range' message)."""
+    err = e.args[0] if e.args else None
+    if not isinstance(err, dict):
+        return False
+    return err.get("code") == -32012 or "range" in str(err.get("message", "")).lower()
 
 
 class RpcError(Exception):
@@ -119,6 +137,8 @@ class Chain:
     def __init__(self, rpc, block_tag):
         self.rpc = rpc
         self.tag = block_tag
+        self.chunk = 1000
+        self.workers = 16
 
     def call(self, to, sig, *args, frm=None, block=None):
         tx = {"to": to, "data": calldata(sig, *args)}
@@ -147,25 +167,60 @@ class Chain:
     def ts(self, n):
         return int(self.block(n)["timestamp"], 16)
 
-    def logs(self, address, frm, to, topics=None, chunk=50000):
-        """Chunked eth_getLogs with a shrinking chunk on failure. Never silently drops a range."""
+    def logs(self, address, frm, to, topics=None, chunk=None):
+        """Chunked eth_getLogs with `self.workers` calls in flight. Never silently drops a range.
+        `chunk` is the window per call (see --chunk). A range refusal splits the window in two, with no backoff,
+        and the size that fit becomes the next scan's window, so a ceiling above the RPC's cap settles under it.
+        A transient failure is retried with backoff, splitting the window every second failure, and gives up
+        after six in a row."""
+        cap = chunk or self.chunk
+        base = {"address": address}
+        if topics:
+            base["topics"] = topics
+
+        def fetch(b, e):
+            fails = 0
+            while True:
+                try:
+                    return self.rpc("eth_getLogs", [dict(base, fromBlock=hex(b), toBlock=hex(e))], tries=1)
+                except RpcError as err:
+                    span = e - b + 1
+                    if is_range_error(err):
+                        if span < 50:
+                            raise
+                        self.chunk = min(self.chunk, span // 2)
+                    else:
+                        fails += 1
+                        if fails >= 6:
+                            raise
+                        time.sleep(1.5 * fails)
+                        if fails % 2 or span < 100:
+                            continue
+                    mid = (b + e) // 2
+                    return fetch(b, mid) + fetch(mid + 1, e)
+
+        windows = [(b, min(to, b + cap - 1)) for b in range(frm, to + 1, cap)]
         out = []
-        b = frm
-        while b <= to:
-            e = min(to, b + chunk - 1)
-            f = {"address": address, "fromBlock": hex(b), "toBlock": hex(e)}
-            if topics:
-                f["topics"] = topics
-            try:
-                out += self.rpc("eth_getLogs", [f], tries=2)
-                b = e + 1
-                chunk = min(50000, chunk * 2)
-            except RpcError:
-                if chunk <= 500:
-                    raise
-                chunk //= 4
+        with ThreadPoolExecutor(max_workers=max(1, self.workers)) as ex:
+            for part in ex.map(lambda w: fetch(*w), windows):
+                out += part
         out.sort(key=lambda l: (int(l["blockNumber"], 16), int(l["logIndex"], 16)))
         return out
+
+    def recent_logs(self, address, topics, want, floor, to, settle=None):
+        """The newest matching logs, scanning backwards from `to`. Stops at `want` of them, at `floor`, or once
+        the scan is `settle` blocks below the newest one found (a sparse emitter is not scanned to its floor
+        for the sake of a round number). Returns (logs, blocks scanned)."""
+        out = []
+        e = to
+        step = self.chunk * max(20, 2 * self.workers)
+        while e >= floor and len(out) < want:
+            if out and settle is not None and int(out[-1]["blockNumber"], 16) - e > settle:
+                break
+            b = max(floor, e - step + 1)
+            out = self.logs(address, b, e, topics) + out
+            e = b - 1
+        return out, to - max(e, floor - 1)
 
     def block_at_or_after(self, target_ts, lo, hi):
         """First block whose timestamp >= target_ts, by bisection on block timestamps (no block-time guess)."""
@@ -239,6 +294,10 @@ def main():
     ap.add_argument("--recheck", action="store_true", help="token is already listed: pool-health guards only")
     ap.add_argument("--addresses", default="addresses/8453.json")
     ap.add_argument("--clips", default="1000,10000,25000,50000,100000", help="USDC clip sizes for the impact table")
+    ap.add_argument("--chunk", type=int, default=1000,
+                    help="eth_getLogs block span per call (default 1000: rpc.moonwell.fi answers that in 0.3 s, refuses above 2000)")
+    ap.add_argument("--workers", type=int, default=16,
+                    help="eth_getLogs calls in flight (default 16: the RPC answers each in 0.3 s regardless, so the scan scales with this)")
     args = ap.parse_args()
 
     url = os.environ.get("BASE_RPC_URL")
@@ -252,6 +311,8 @@ def main():
 
     head = args.to_block or int(rpc("eth_blockNumber", []), 16)
     ch = Chain(rpc, hex(head))
+    ch.chunk = args.chunk
+    ch.workers = args.workers
     rep = Report()
     book = {e["name"]: e["addr"] for e in json.load(open(args.addresses))}
     for name in ("STOCK_ACCOUNT_REGISTRY", MULTISIG_BOOK_NAME, "AERODROME_SLIPSTREAM_V3_METAQUOTER"):
@@ -316,26 +377,27 @@ def main():
     # Who mints it: the issuer's minter key and mint contract must be the ones that mint the listed tokens.
     if ref:
         try:
-            mints = ch.logs(token, ch.creation_block(token, head), head, [TOPIC_TRANSFER, ZERO_WORD])
-            ref_mints = ch.logs(ref, max(0, head - 2_000_000), head, [TOPIC_TRANSFER, ZERO_WORD])
-            if not ref_mints:
-                ref_mints = ch.logs(ref, 0, head, [TOPIC_TRANSFER, ZERO_WORD])
+            # Only the newest mints are inspected (the issuer's key and mint contract do not change), scanning
+            # backwards and settling MINT_SETTLE blocks below the newest one: a token minted every few days
+            # would otherwise cost millions of blocks of eth_getLogs calls for the sake of five samples.
+            mints, scanned = ch.recent_logs(token, [TOPIC_TRANSFER, ZERO_WORD], 5, ch.creation_block(token, head), head, MINT_SETTLE)
+            ref_mints, _ = ch.recent_logs(ref, [TOPIC_TRANSFER, ZERO_WORD], 3, ch.creation_block(ref, head), head, MINT_SETTLE)
             senders = set()
             targets = set()
-            for lg in mints[-25:]:
+            for lg in mints[-5:]:
                 tx = rpc("eth_getTransactionByHash", [lg["transactionHash"]])
                 senders.add(tx["from"].lower())
                 targets.add((tx["to"] or "").lower())
             ref_senders = set()
             ref_targets = set()
-            for lg in ref_mints[-10:]:
+            for lg in ref_mints[-3:]:
                 tx = rpc("eth_getTransactionByHash", [lg["transactionHash"]])
                 ref_senders.add(tx["from"].lower())
                 ref_targets.add((tx["to"] or "").lower())
             same = bool(mints) and senders <= ref_senders and targets <= ref_targets
             rep.check(same, "mints come from the listed tokens' minter",
-                      "%d mints (last %d checked), sender(s) %s via %s%s" % (
-                          len(mints), min(25, len(mints)), ", ".join(s[:10] for s in senders) or "-", ", ".join(t[:10] for t in targets) or "-",
+                      "last %d mint(s) in %s blocks, sender(s) %s via %s%s" % (
+                          min(5, len(mints)), f"{scanned:,}", ", ".join(s[:10] for s in senders) or "-", ", ".join(t[:10] for t in targets) or "-",
                           "" if same else "; reference %s uses %s via %s" % (
                               ref[:10], ", ".join(s[:10] for s in ref_senders), ", ".join(t[:10] for t in ref_targets))))
         except RpcError as e:
