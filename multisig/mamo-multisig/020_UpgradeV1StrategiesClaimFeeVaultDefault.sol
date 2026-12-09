@@ -27,7 +27,7 @@ contract UpgradeV1Strategies is MultisigProposal {
         0xf8CFdEf5068929e022a50315983043b61E9987f8,
         0x14bA47Ef0286B345E2B74d26243767268290eE28
     ];
-    // Type-7 stock factory (STOCK_ACCOUNT_STRATEGY_FACTORY; a constant because the frozen rehearsal book predates it)
+    // Type-7 stock factory (STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2; a constant because the frozen rehearsal book predates it)
     address internal constant STOCK_FACTORY = 0x54fa54F8bDE08A5718022ec878044EdcF97eD144;
     // BACKEND_ROLE member count read before the batch; zero on a validate-only run
     uint256 internal roleCountBefore;

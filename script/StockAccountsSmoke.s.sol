@@ -2,7 +2,7 @@
 pragma solidity 0.8.28;
 
 import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
-import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 import {Script} from "@forge-std/Script.sol";
 import {console} from "@forge-std/console.sol";
 import {Addresses} from "@fps/addresses/Addresses.sol";
@@ -10,6 +10,7 @@ import {Addresses} from "@fps/addresses/Addresses.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {PinnedAddresses} from "@test/utils/PinnedAddresses.sol";
 
+import {IBaseStrategy} from "@interfaces/IBaseStrategy.sol";
 import {IStockAccountRegistry} from "@interfaces/IStockAccountRegistry.sol";
 import {IStockAccountStrategy} from "@interfaces/IStockAccountStrategy.sol";
 
@@ -38,21 +39,22 @@ contract StockAccountsSmoke is Script {
         address user = vm.envOr("TEST_USER", addresses.getAddress("DEPLOYER_EOA"));
         uint256 depositAmount = vm.envOr("SMOKE_DEPOSIT", uint256(1_000e6));
 
-        StockAccountStrategyFactory factory = StockAccountStrategyFactory(addresses.getAddress(FACTORY_NAME));
+        StockAccountStrategyFactoryV2 factory = StockAccountStrategyFactoryV2(addresses.getAddress(FACTORY_NAME));
         IERC20 asset = IERC20(factory.asset());
 
         address priceChecker = addresses.getAddress(PRICE_CHECKER_NAME);
         address wired = address(IStockAccountRegistry(addresses.getAddress(REGISTRY_NAME)).priceChecker());
         require(wired == priceChecker, "Stock registry does not point at STOCK_ACCOUNT_PRICE_CHECKER");
 
-        address account = factory.computeStrategyAddress(user);
-        bool created = account.code.length == 0;
+        // V2 opens a new account on every create, so a rerun tops up the user's latest one instead
+        address account = _latestAccount(factory, user);
+        bool created = account == address(0);
 
         if (created) {
             IStockAccountStrategy.BasketEntry[] memory entries = new IStockAccountStrategy.BasketEntry[](0);
 
             vm.startBroadcast(user);
-            factory.createStrategyForUser(user, entries, 10_000);
+            account = factory.createStrategyForUser(user, entries, 10_000);
             vm.stopBroadcast();
 
             console.log("account created at %s", account);
@@ -81,8 +83,16 @@ contract StockAccountsSmoke is Script {
         _writeManifest(addresses, factory, user, account);
     }
 
+    function _latestAccount(StockAccountStrategyFactoryV2 factory, address user) internal view returns (address) {
+        address[] memory held = factory.mamoStrategyRegistry().getUserStrategies(user);
+        for (uint256 i = held.length; i > 0; i--) {
+            if (IBaseStrategy(held[i - 1]).strategyTypeId() == factory.strategyTypeId()) return held[i - 1];
+        }
+        return address(0);
+    }
+
     /// @notice Records the deployed addresses and the smoke account so the backend can pick the vnet up
-    function _writeManifest(Addresses addresses, StockAccountStrategyFactory factory, address user, address account)
+    function _writeManifest(Addresses addresses, StockAccountStrategyFactoryV2 factory, address user, address account)
         internal
     {
         string memory json = "manifest";
