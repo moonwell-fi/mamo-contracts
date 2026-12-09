@@ -34,7 +34,7 @@ contract DeployStockAccounts is Script {
     string internal constant PRICE_CHECKER_NAME = "STOCK_ACCOUNT_PRICE_CHECKER";
     string internal constant IMPL_NAME = "STOCK_ACCOUNT_STRATEGY_IMPL";
     /// @dev StockAccountStrategyFactoryV2, proposal 024; the unsuffixed key is the factory it replaces
-    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
+    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY";
 
     /// @notice Staleness bound of the USDC/USD hop every Chainlink entry is quoted through
     /// @dev Deliberately above the feed's nominal 86,400 heartbeat. Walking the live Base aggregator

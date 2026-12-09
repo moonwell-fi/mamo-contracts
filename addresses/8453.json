@@ -591,7 +591,7 @@
   },
   {
     "addr": "0x54fa54F8bDE08A5718022ec878044EdcF97eD144",
-    "name": "STOCK_ACCOUNT_STRATEGY_FACTORY",
+    "name": "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2",
     "isContract": true
   },
   {
@@ -636,7 +636,7 @@
   },
   {
     "addr": "0x43205839db92D80549Ce267258D4e534bd2aFd17",
-    "name": "STOCK_ACCOUNT_STRATEGY_FACTORY_V2",
+    "name": "STOCK_ACCOUNT_STRATEGY_FACTORY",
     "isContract": true
   }
 ]

@@ -28,7 +28,7 @@ contract StockAccountsSmoke is Script {
     string internal constant REGISTRY_NAME = "STOCK_ACCOUNT_REGISTRY";
     string internal constant PRICE_CHECKER_NAME = "STOCK_ACCOUNT_PRICE_CHECKER";
     string internal constant IMPL_NAME = "STOCK_ACCOUNT_STRATEGY_IMPL";
-    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
+    string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY";
 
     function run() external {
         string memory addressesPath = vm.envOr("ADDRESSES_PATH", string("./addresses"));

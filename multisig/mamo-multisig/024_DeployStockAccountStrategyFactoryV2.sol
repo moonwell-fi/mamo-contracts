@@ -17,8 +17,8 @@ import {StockAccountsConfig} from "@script/StockAccountsConfig.sol";
  *         app may create on it. Same implementation and type id 7; live accounts are not touched.
  */
 contract DeployStockAccountStrategyFactoryV2 is MultisigProposal {
-    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_V2";
-    string internal constant PREVIOUS_FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY";
+    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY";
+    string internal constant PREVIOUS_FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2";
     string internal constant STOCK_REGISTRY_KEY = "STOCK_ACCOUNT_REGISTRY";
 
     /// @notice The mamo-queues app, which creates accounts on users' behalf through the factory
