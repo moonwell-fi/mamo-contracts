@@ -653,5 +653,25 @@
     "addr": "0x8B27c0E1ded50995C61FE7AB7DAcB09f6ebc3973",
     "name": "SAERO_FEE_CLAIM_MODULE",
     "isContract": true
+  },
+  {
+    "addr": "0x70F2A6FABc8e6A84D9ffDD4Ad7806982f7938e5c",
+    "name": "DROP_AUTOMATION_V2",
+    "isContract": true
+  },
+  {
+    "addr": "0x2D47a6d7eE6273A1360773F81C13748f9Eb17212",
+    "name": "MAMO_STAKING_REGISTRY_V2",
+    "isContract": true
+  },
+  {
+    "addr": "0xb20000000000000000000016e38FD364d271Ba28",
+    "name": "ANTc",
+    "isContract": true
+  },
+  {
+    "addr": "0x3f3C7AB35A654b5A97f1F3F6Af5a638B5D78698a",
+    "name": "SAERO_FEE_CLAIM_MODULE_V2",
+    "isContract": true
   }
 ]
