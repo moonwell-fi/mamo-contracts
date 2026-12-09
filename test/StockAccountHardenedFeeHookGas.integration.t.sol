@@ -69,7 +69,7 @@ contract StockAccountHardenedFeeHookGasTest is Test {
         basket[0] = IStockAccountStrategy.BasketEntry(tokens[0], 5000);
         address user = makeAddr("hardenedFeeUser");
         StockAccountStrategyFactory factory =
-            StockAccountStrategyFactory(book.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+            StockAccountStrategyFactory(book.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2"));
         vm.prank(user);
         account = StockAccountStrategy(payable(factory.createStrategyForUser(user, basket, 5000)));
         deal(usdc, address(account), 5000e6);
