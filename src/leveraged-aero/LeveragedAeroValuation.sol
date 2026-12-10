@@ -167,7 +167,7 @@ library LeveragedAeroValuation {
     ///      reading `pool.token0()`/`token1()`, so leg pricing is robust to pool ordering.
     struct Config {
         address usdc; // USDC (6dp) — the NAV unit of account
-        address vault; // SyndicateVault (set by the strategy/manager Config builders; NAV excludes vault float — M2)
+        address vault; // LeveragedAeroVault (set by the strategy/manager Config builders; NAV excludes vault float — M2)
         address mUsdc; // Moonwell USDC market (collateral)
         address cbBTCMarket; // Moonwell cbBTC borrow market
         address wethMarket; // Moonwell WETH borrow market
