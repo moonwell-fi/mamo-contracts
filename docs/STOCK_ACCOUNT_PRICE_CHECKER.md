@@ -8,8 +8,8 @@ through USDC, so a token-to-token quote is two of those legs.
 
 PoolTwap quotes are gated on the Base sequencer uptime feed: while the sequencer is down, and for one
 hour (`sequencerGracePeriod`, 3600) after it comes back, every PoolTwap quote reverts. During that time
-orders are refused, `withdraw` pays only from idle cash, `withdrawAll` pays out the cash and leaves the
-stocks in the account, `withdrawToken` and `withdrawAllInKind` work as usual, and every listing,
+orders are refused, `withdraw` pays from idle cash and can sell only holdings that still price (no
+PoolTwap stock does), `withdrawAll` pays out the cash and leaves the PoolTwap stocks in the account, `withdrawToken` and `withdrawAllInKind` work as usual, and every listing,
 `setPriceChecker` and `setTwapWindow` probe fails until the grace period ends. An account holding a
 PoolTwap stock that is not Halted defers its fee for that time: no payment, the clock does not move,
 and the whole period settles once everything prices again (an owner who empties the account in kind
@@ -36,6 +36,12 @@ The checker is a reference, not a trade route: the backend still has to fill at 
 to push that reference far enough to be worth attacking, and what they can take once they have. All
 numbers are measured on a pinned Base fork (block 51,181,271) by
 `test/StockAccountPriceChecker.integration.t.sol`.
+
+## Historical unguarded-checker study
+
+The following sections through “Fresh pools” describe the older checker and historical fixtures. They
+are not measurements of the hardened checker or claims that its guards establish an absolute price
+bound. Current defensive behavior and corrected ANTc calibration are in [Liquidity guards](#liquidity-guards-moo-1164).
 
 ## The pool at the pin
 
@@ -220,6 +226,84 @@ runs it to whatever sqrt-price limit the caller sets.
 
 The practical rule: a pool is not usable as a reference the moment its buffer is big enough, only once
 it has carried trading for longer than the window.
+
+## Liquidity guards (MOO-1164)
+
+Every PoolTwap quote reads one `observe([twapWindow + baselineWindow, twapWindow, 0])` (023 sets `baselineWindow = 1800`) and is refused when:
+
+| guard | error |
+| ----- | ----- |
+| any second of the window had zero in-range liquidity | `ZeroLiquidityInWindow` |
+| the window's mean tick is more than 2,000 ticks from the 1,800 s baseline before it | `TwapDeviatesFromBaseline` |
+| harmonic-mean in-range liquidity over window plus baseline is below `minHarmonicLiquidity` | `LiquidityBelowFloor` |
+| harmonic-mean in-range liquidity over the window alone is below `minHarmonicLiquidity` | `LiquidityBelowFloor` |
+
+Harmonic-mean liquidity over a span is `span * 2^128 / Δ secondsPerLiquidityCumulativeX128`. The two
+floor checks share one error (selector unchanged), the history check runs first, and both read the same
+observations, so the ring size stays `uint256(twapWindow) + baselineWindow + 1` slots (1,981 at the current 180 s window,
+what pool readiness requires today). The window check exists because the
+history mean weights the baseline 10:1: a deep baseline alone lets a window up to
+`(twapWindow + 1800) / twapWindow` (11x at 180 s) thinner than the floor through.
+
+**Threshold.** Raw liquidity assumes 8-decimal stocks paired with 6-decimal USDC; listing/readiness tools reject other decimal scales. One floor, `1e11`, for both spans: a harmonic mean of in-range liquidity over time, not
+the size of any one position. Two other numbers bracket it:
+
+- Full-range floor positions, the depth a price held on them alone would read. `ticks(±887,270).liquidityGross`
+  (tick spacing 10) at block 64,405,000: largest ANTc 9,258,695,820 (9.26e9), next MSTRc 4.42e9, smallest
+  MUc 2,215,419. The floor is 10.8x above ANTc's.
+- Genuine trading: the lowest 180 s harmonic mean observed was PLTRc's 6.52e10, below the floor (the
+  liveness cost below); the lowest 1,980 s one was 1.25e11, above it.
+
+Measured on Base:
+
+- Exhaustive: in-range liquidity replayed from every Swap/Mint/Burn log of all 17 listed pools for the
+  7 days from block 61,679,849 to 64,703,849, then the minimum over every 180 s and 1,980 s window ending
+  at each second (604,620 and 602,820 window ends per pool). The replay matched `liquidity()` at 8 random blocks per pool
+  (136/136), and the two below-floor minima were re-read with `observe` at their blocks.
+- History (1,980 s): never below the floor; lowest PLTRc 1.25e11, AMDc 1.36e11, ORCLc 2.03e11.
+- Window (180 s): below the floor on two pools only, PLTRc for 296 s (low 6.52e10 at block 61,715,164,
+  2026-11-24 15:16 UTC) and AMDc for 508 s (low 8.30e10 at 62,135,374, 2026-11-25 14:37 UTC), both at
+  the US market open while the history stayed above 1.6e11. No pool went below 5e10. Next lowest:
+  ORCLc 1.03e11, NFLXc 1.33e11; the other 13 stayed above 2.7e11.
+- ANTc an hour after launch (block 59,591,200, before it was listed) held 8.40e10 over 180 s and 6.49e11
+  over 1,980 s: the window check refuses it, the history check alone did not.
+
+**Legitimate quotes.** At 1e11 the window check would have refused 804 seconds of genuine PLTRc and
+AMDc quotes in those 7 days (0.05% and 0.08% of each pool's time). Exposure is per affected asset:
+other tokens keep quoting, and only accounts holding a balance of the refused token see a partial
+valuation (`StockAccountStrategy._valuation` leaves it out of `nav`). On such an account:
+
+- Orders are refused. For an otherwise valid order on a priceable pair, the account-wide check returns
+  `ValuationIncomplete`; on a pair that includes the affected token, the quote can revert
+  `LiquidityBelowFloor` earlier.
+- The fee waits: `_payFees` returns without charging.
+- `withdraw` pays from idle cash first. For any shortfall it sells the account's other priceable,
+  non-halted holdings pro rata, within the owner's per-token caps. The refused token is left unsold,
+  and the call reverts with `InsufficientBalance` if those holdings cannot cover the shortfall.
+- `withdrawAll` sells only the priceable holdings, so the refused token stays in the account.
+- `deposit` can revert `AccountBelowMinimum` because incomplete NAV leaves out the refused holding.
+- `depositToken` and stock-drop compounding involving the refused stock revert.
+- In-kind exits (`withdrawToken`, `withdrawAllInKind`) keep working.
+
+A healthy 180 s window clears only the window check. A finite thin interval continues to weigh on the
+history mean until it ages out of `twapWindow + baselineWindow` (1,980 s under 023). This is **not a universal
+wall-clock outage cap**: ongoing/repeated low liquidity, insufficient history, sequencer gating or a new
+deviation can keep refusing quotes indefinitely. Recovery requires all guards to pass together.
+`setPriceChecker`, `setTwapWindow`, listing and reactivation probe priceability; retry only after health
+recovers, not after a fixed delay. Proposal 023 checks capacity and actual history before build and again
+in validation, retaining both-direction pricing comparisons. Growing capacity is a separate prerequisite.
+
+The 2,000-tick limit is **per comparison of the current window mean against its immediately preceding
+baseline**, a price ratio of `1.0001^2000 ≈ 1.2214` (inverse ≈ 0.8187). It is not an absolute fair-value
+bound, a cumulative drift limit, or a universal “22% per 33 minutes” rate cap. Successive accepted windows
+can drift, and liquidity is depth rather than an independent price anchor. Historic large-displacement
+capital figures above do not establish a minimum economic cost near spot.
+
+Thresholds are immutable. Retuning requires a replacement checker, governance/timelock execution and
+repointing stock-drop routes; this change adds no emergency knob or per-pool floor. Use the
+[read-only monitor](STOCK_ACCOUNT_LISTING.md#continuous-read-only-monitoring) for both means at 2× floor
+and checker errors. During an outage, operators should surface deferred fees/order failures and users'
+in-kind exits.
 
 ## Market-closed caveat
 
