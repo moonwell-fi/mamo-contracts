@@ -205,7 +205,7 @@ notifications were performed. Proposal deployment and ring growth happened only 
   FeeHookGas and StockDropSetup): **18 passed, 0 failed**, seven suites.
 - Twelve ordinary `StockAccountPriceCheckerIntegrationTest` pricing/source/history/feed controls passed.
   Clean-window and genuine-NVDA-move controls: **2 passed**.
-- 023 checker replacement and 007 stock-drop repoint rehearsals: **2 passed** at block **61,320,000**.
+- 023 checker replacement and 007 (as numbered at the time; now f-mamo/009) stock-drop repoint rehearsals: **2 passed** at block **61,320,000**.
   Short rings were grown on the local fork only, before proposal preflight. Both-direction pricing and
   registry invariants remained checked.
 - Hardened fee-hook fixture: **1 passed**, details below. Total permitted fork tests: **35 passed**.

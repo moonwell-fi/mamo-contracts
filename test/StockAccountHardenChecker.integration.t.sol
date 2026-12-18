@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-import {RepointStockDropChecker} from "../multisig/f-mamo/007_RepointStockDropChecker.sol";
+import {RepointStockDropChecker} from "../multisig/f-mamo/009_RepointStockDropChecker.sol";
 import {HardenStockPriceChecker} from "../multisig/mamo-multisig/023_HardenStockPriceChecker.sol";
 
 import {MamoStakingRegistryV2} from "@contracts/MamoStakingRegistryV2.sol";
@@ -115,7 +115,7 @@ contract StockAccountHardenCheckerTest is Test {
         assertEq(args[0], abi.encodeWithSignature("setPriceChecker(address)", checker), "calldata");
     }
 
-    /// @notice f-mamo/007 after 023: each of the 12 stock-drop routes moves its stock hop onto the hardened checker
+    /// @notice f-mamo/009 after 023: each of the 12 stock-drop routes moves its stock hop onto the hardened checker
     function test_repointStockDropChecker() public {
         address old = addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER_PRE_023");
         address checker = addresses.getAddress("STOCK_ACCOUNT_PRICE_CHECKER");

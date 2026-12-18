@@ -42,7 +42,7 @@ contract RepointStockDropChecker is MultisigProposal {
     }
 
     function name() public pure override returns (string memory) {
-        return "007_RepointStockDropChecker";
+        return "009_RepointStockDropChecker";
     }
 
     function description() public pure override returns (string memory) {
