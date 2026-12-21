@@ -54,13 +54,11 @@ contract StockAccountEtfListingTest is Test {
     /// @dev The deSPXA/AAPLc pool, the deepest deSPXA holder; it stands in for a CoW settlement delivering the token
     address internal constant DESPXA_SOURCE = 0x2149474B789F20d7B556C6eA9C2d0a6e57315303;
 
-    /// @dev The three calls of ~/Desktop/stock-accounts-list-dec21/safe-tx-builder-batch-with-deSPXA.json, byte for byte
-    bytes internal constant IQQC_LISTING =
-        hex"5874e177000000000000000000000000b20000000000000000000054e32549296d805cb2000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000006a8d692bbb4f5985cc22dcb6d2ba0a6a50f555d90000000000000000000000000000000000000000000000000000000000000000";
-    bytes internal constant IVVC_LISTING =
-        hex"5874e177000000000000000000000000b200000000000000000000edd89a22daa6fc781000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffb4a6e8705b25dcb593b4ac1756b8fd3a558aa90000000000000000000000000000000000000000000000000000000000000000";
-    bytes internal constant DESPXA_LISTING =
-        hex"5874e1770000000000000000000000009c5c365e764829876243d0b289733b9d2b72968500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffd8f6abd05b817db2b7058a19d62367e3b21fce0000000000000000000000000000000000000000000000000000000000000000";
+    /// @dev The Safe Transaction Builder files the multisig signs, committed so the rehearsal runs the signed bytes
+    string internal constant BATCH_FILE = "./script/stock-accounts/batches/2026-12-21-etf-listing.json";
+    string internal constant BATCH_WITHOUT_DESPXA_FILE =
+        "./script/stock-accounts/batches/2026-12-21-etf-listing-without-despxa.json";
+    uint256 internal constant BATCH_CALLS = 3;
 
     bytes4 internal constant MAGIC_VALUE = 0x1626ba7e;
     /// @dev A mostly-cash basket, so that orders in both directions stay inside the live 500 bps band
@@ -123,10 +121,20 @@ contract StockAccountEtfListingTest is Test {
         assertGt(oneInUsdc, 500e6, "deSPXA is a several-hundred-dollar token");
     }
 
-    function test_batch_calldataMatchesTheListingCall() public pure {
-        assertEq(IQQC_LISTING, _listingCall(IQQC, IQQC_POOL), "IQQc call");
-        assertEq(IVVC_LISTING, _listingCall(IVVC, IVVC_POOL), "IVVc call");
-        assertEq(DESPXA_LISTING, _listingCall(DESPXA, DESPXA_POOL), "deSPXA call");
+    function test_batch_fileIsTheThreeListingCallsToTheRegistry() public view {
+        (address[] memory to, bytes[] memory data) = _batchCalls(BATCH_FILE, BATCH_CALLS);
+        address[3] memory tokens = [IQQC, IVVC, DESPXA];
+        address[3] memory pools = [IQQC_POOL, IVVC_POOL, DESPXA_POOL];
+        for (uint256 i = 0; i < BATCH_CALLS; i++) {
+            assertEq(to[i], address(registry), "every call goes to the registry");
+            assertEq(data[i], _listingCall(tokens[i], pools[i]), "listToken(token, Active, PoolTwap, pool, no feed)");
+        }
+        // the alternative without deSPXA is the same batch cut short, so this rehearsal covers it too
+        (address[] memory to2, bytes[] memory data2) = _batchCalls(BATCH_WITHOUT_DESPXA_FILE, BATCH_CALLS - 1);
+        for (uint256 i = 0; i < BATCH_CALLS - 1; i++) {
+            assertEq(to2[i], to[i], "same target");
+            assertEq(data2[i], data[i], "same call");
+        }
     }
 
     // ─────────────────────────────────── an account holding deSPXA ───────────────────────────────────
@@ -213,15 +221,37 @@ contract StockAccountEtfListingTest is Test {
 
     // ───────────────────────────────────────────── helpers ─────────────────────────────────────────────
 
+    /// @dev Runs the committed Safe batch call by call as the Safe would (MultiSendCallOnly: plain calls, no value)
     function _executeBatch() internal {
+        (address[] memory to, bytes[] memory data) = _batchCalls(BATCH_FILE, BATCH_CALLS);
         vm.startPrank(safe);
-        (bool ok,) = address(registry).call(IQQC_LISTING);
-        assertTrue(ok, "IQQc listed");
-        (ok,) = address(registry).call(IVVC_LISTING);
-        assertTrue(ok, "IVVc listed");
-        (ok,) = address(registry).call(DESPXA_LISTING);
-        assertTrue(ok, "deSPXA listed");
+        for (uint256 i = 0; i < to.length; i++) {
+            (bool ok,) = to[i].call(data[i]);
+            assertTrue(ok, "batch call succeeds");
+        }
         vm.stopPrank();
+    }
+
+    /// @dev The `transactions` of a Safe Transaction Builder file; asserts the count so an added call is noticed
+    function _batchCalls(string memory path, uint256 expected)
+        internal
+        view
+        returns (address[] memory to, bytes[] memory data)
+    {
+        string memory json = vm.readFile(path);
+        assertEq(vm.parseJsonString(json, ".chainId"), "8453", "a Base batch");
+        assertEq(vm.parseJsonAddress(json, ".meta.createdFromSafeAddress"), safe, "built for the admin Safe");
+        to = new address[](expected);
+        data = new bytes[](expected);
+        for (uint256 i = 0; i < expected; i++) {
+            string memory key = string.concat(".transactions[", vm.toString(i), "]");
+            to[i] = vm.parseJsonAddress(json, string.concat(key, ".to"));
+            data[i] = vm.parseJsonBytes(json, string.concat(key, ".data"));
+            assertEq(vm.parseJsonString(json, string.concat(key, ".value")), "0", "no value");
+        }
+        assertFalse(
+            vm.keyExistsJson(json, string.concat(".transactions[", vm.toString(expected), "]")), "no extra call"
+        );
     }
 
     function _listingCall(address token, address pool) internal pure returns (bytes memory) {

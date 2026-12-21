@@ -483,8 +483,8 @@ contract StockAccountPriceCheckerUnitTest is Test {
     ///      the strategy's `_tryValue` turns into an incomplete valuation.
     function test_poolTwap_partialSweep_18DecimalToken1IsMisvaluedLikeAnyOther() public {
         (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
-        // ANTc's second sweep: 97 s of a 180 s window at the floor, from a tick near zero
-        int24 partialSweep = -381_000;
+        // ANTc's second sweep: 97 s of a 180 s window at the floor, from a tick near zero (97/180 of MIN_TICK)
+        int24 partialSweep = -478_141;
         widePool.setMeanTick(partialSweep, WINDOW);
         stockPool.setMeanTick(partialSweep, WINDOW);
         assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e30, "18-dec token1: absurd value");
