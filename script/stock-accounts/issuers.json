@@ -1,0 +1,16 @@
+{
+  "_comment": "Tokens from issuers other than Coinbase that the multisig has agreed to list. The listing checker identifies a Coinbase token by comparing it with the tokens already listed (same runtime code, same minter); tokens from other issuers share neither, so each one is pinned here by its runtime code hash and by the key that deployed it. `source` records where the address was confirmed against the issuer's own publication; `unconfirmed` means nobody has yet, and the entry rests on the token's own name, third-party token lists and the deployer key.",
+  "Centrifuge": {
+    "deployers": [
+      "0x8D566ADACe57ee5DD2BF98953B804991D634211A"
+    ],
+    "tokens": {
+      "0x9c5C365e764829876243d0b289733B9D2b729685": {
+        "symbol": "deSPXA",
+        "name": "S&P 500 DeFi (Centrifuge)",
+        "codeHash": "0x61cd33ef76833be82fd8863a4669b1b2226ce8c182aaf350542111ce58ddd9b8",
+        "source": "unconfirmed: centrifuge.io refuses automated fetches; the address appears in third-party lists (SmolDapp, Dune prices_base_tokens) and was deployed by the key that deployed deJTRSY"
+      }
+    }
+  }
+}
