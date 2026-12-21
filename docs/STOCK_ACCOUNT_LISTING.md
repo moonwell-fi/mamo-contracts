@@ -46,6 +46,7 @@ run time; how far back its newest mint is does.
 | registry not paused, token not listed, cap not reached, token is not the asset | yes | the call would revert |
 | runtime bytecode matches a listed token | yes | a look-alike token with the same symbol is not the issuer's |
 | mints come from the listed tokens' minter (same sender key and mint contract) | yes | same reason; bytecode alone does not identify the issuer |
+| or, for a token in `issuers.json`: code hash is the pinned one and the creating transaction came from that issuer's deployer | yes | tokens from other issuers share neither Coinbase's code nor its minter; see below |
 | pool is on the router's factory and pairs the asset | yes | `listToken` reverts otherwise; checked early so the rest runs on the right pool |
 | `observe(twapWindow)` answers | yes | the checker reverts `InsufficientObservations` on a ring shorter than the window |
 | TWAP within `maxBackendSlippageBps` of spot | yes | a window that already disagrees with spot is being moved |
@@ -54,6 +55,20 @@ run time; how far back its newest mint is does.
 | no swap ended with zero liquidity, no sweep to `MIN_TICK`/`MAX_TICK` | yes | the visible consequence of a zero-liquidity moment |
 | `listToken` succeeds from the Safe, config reads back, checker quotes both ways, non-admin refused | yes | `eth_simulateV1` on the live state; an RPC without it is a FAIL, not a pass |
 | TVL, volume, impact per clip, largest clip inside the slippage cap, LP concentration | no | sizing information for the backend; the bar is a judgement call |
+
+### Tokens from issuers other than Coinbase
+
+The two identity guards compare a candidate with the tokens already listed, which works because every
+Coinbase token has the same runtime code and the same minter. A token from another issuer fails both
+by construction, however well known the issuer is. Centrifuge's tokens on Base, for example, do not
+even match each other: deSPXA and deJTRSY have different code, different transfer hooks and different
+mint contracts, so there is no issuer-wide rule to check; what they share is the key that deployed
+them. Such a token is therefore allowlisted one at a time in `script/stock-accounts/issuers.json`,
+pinned by its runtime code hash and by the issuer's deployer, with a link to the issuer's own page
+for the address. For an allowlisted token the script checks those two pins instead of the Coinbase
+comparison and skips the mint scan; every other guard runs unchanged. Listed allowlisted tokens are
+left out of the reference set, so a later Coinbase candidate is still compared with Coinbase tokens
+only.
 
 ### The zero-liquidity guard
 

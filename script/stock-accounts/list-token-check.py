@@ -31,6 +31,7 @@ ZERO = "0x0000000000000000000000000000000000000000"
 ZERO_WORD = "0x" + "0" * 64
 MINT_SETTLE = 100_000  # blocks scanned below a token's newest mint before the mint guard stops looking for more (~5.5 h on Base)
 SAFE_TX_BUILDER_VERSION = "1.18.0"
+ISSUERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "issuers.json")  # tokens from issuers other than Coinbase
 MULTISIG_BOOK_NAME = "MAMO_MULTISIG"
 
 
@@ -242,6 +243,15 @@ class Chain:
                 lo = mid + 1
         return lo
 
+    def creation_sender(self, a, block):
+        """The `from` of the transaction in `block` that created `a`: the one whose receipt names it as the
+        created contract, or whose logs it emitted (a factory deployment). None when no transaction did."""
+        for tx in self.rpc("eth_getBlockByNumber", [hex(block), True])["transactions"]:
+            rc = self.rpc("eth_getTransactionReceipt", [tx["hash"]])
+            if (rc.get("contractAddress") or "").lower() == a.lower() or any(l["address"].lower() == a.lower() for l in rc["logs"]):
+                return tx["from"].lower()
+        return None
+
 
 # ----------------------------------------------------------------------------- report
 class Report:
@@ -365,15 +375,34 @@ def main():
     supply = ch.u(token, "totalSupply()")
     rep.info("token", '%s "%s"  %d decimals  supply %s' % (sym, name, dec, f"{supply / 10 ** dec:,.2f}"))
     ref = None
-    refs = [t for t in listed if t.lower() != token.lower()]
     code_hash = keccak(token_code)
-    same_code = [t for t in refs if keccak(ch.code(t)) == code_hash]
-    if refs:
-        rep.check(bool(same_code), "runtime bytecode matches a listed token",
-                  "%d of %d listed tokens share it" % (len(same_code), len(refs)) if same_code else "no listed token has this code")
-        ref = same_code[0] if same_code else refs[0]
+    issuers = json.load(open(ISSUERS_FILE)) if os.path.exists(ISSUERS_FILE) else {}
+    pinned = {a.lower(): (name, row) for name, iss in issuers.items() if name != "_comment" for a, row in iss.get("tokens", {}).items()}
+    # Listed tokens from other issuers are not references for a Coinbase candidate: their code is ordinary,
+    # deployable code, so "same code as a listed token" would pass for any copy of it.
+    refs = [t for t in listed if t.lower() != token.lower() and t.lower() not in pinned]
+    if token.lower() in pinned:
+        issuer, row = pinned[token.lower()]
+        rep.info("issuer", "%s, allowlisted in %s (%s)" % (issuer, os.path.relpath(ISSUERS_FILE), row.get("source", "no source recorded")))
+        rep.check(code_hash == row["codeHash"].lower(), "runtime bytecode matches the allowlisted %s token" % issuer,
+                  "code hash %s" % code_hash if code_hash == row["codeHash"].lower() else "code hash %s, pinned %s: the contract changed" % (code_hash, row["codeHash"]))
+        deployers = [d.lower() for d in issuers[issuer].get("deployers", [])]
+        try:
+            sender = ch.creation_sender(token, ch.creation_block(token, head))
+            rep.check(sender in deployers, "deployed by %s's deployer" % issuer,
+                      "created by %s" % (sender or "no transaction in the creation block") + ("" if sender in deployers else "; allowlisted deployers %s" % ", ".join(d[:10] for d in deployers)))
+        except RpcError as e:
+            rep.fail("deployed by %s's deployer" % issuer, "lookup failed: %s" % e)
+        rep.info("mints", "not compared: %s tokens do not share Coinbase's minter; identity is the pinned code hash and deployer" % issuer)
     else:
-        rep.warn("runtime bytecode", "nothing listed yet to compare with")
+        same_code = [t for t in refs if keccak(ch.code(t)) == code_hash]
+        if refs:
+            rep.check(bool(same_code), "runtime bytecode matches a listed token",
+                      "%d of %d listed tokens share it" % (len(same_code), len(refs)) if same_code else
+                      "no listed token has this code (a token from another issuer goes in %s)" % os.path.relpath(ISSUERS_FILE))
+            ref = same_code[0] if same_code else refs[0]
+        else:
+            rep.warn("runtime bytecode", "nothing listed yet to compare with")
     # Who mints it: the issuer's minter key and mint contract must be the ones that mint the listed tokens.
     if ref:
         try:
