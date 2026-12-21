@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 pragma solidity 0.8.28;
 
-import {Test} from "@forge-std/Test.sol";
+import {Test, stdError} from "@forge-std/Test.sol";
 
 import {StockAccountPriceChecker} from "@contracts/StockAccountPriceChecker.sol";
 import {ISlippagePriceChecker} from "@interfaces/ISlippagePriceChecker.sol";
@@ -445,5 +445,93 @@ contract StockAccountPriceCheckerUnitTest is Test {
         _list(address(fresh), address(pool), IStockAccountRegistry.PriceSource.PoolTwap);
         assertTrue(checker.isTokenPairConfigured(address(fresh), address(usdc)));
         assertEq(checker.getExpectedOut(1e8, address(fresh), address(usdc)), 1e8);
+    }
+
+    // ==================== decimals: an 18-decimal token1, and the ends of the tick range ====================
+
+    /// @dev deSPXA's layout: 18 decimals, token1 against USDC as token0 (every Coinbase stock is 8 decimals, token1)
+    function _listWide() internal returns (MockERC20Decimals wide, MockCLPoolObserve widePool) {
+        wide = new MockERC20Decimals("WIDE", 18);
+        widePool = new MockCLPoolObserve(address(usdc), address(wide));
+        _list(address(wide), address(widePool), IStockAccountRegistry.PriceSource.PoolTwap);
+    }
+
+    function test_poolTwap_18DecimalToken1_pricesPerWholeTokenLikeTheOthers() public {
+        (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
+        int24 tick = 210_343; // deSPXA/USDC on 2026-12-21: about 733.46 USDC per whole token
+        widePool.setMeanTick(tick, WINDOW);
+
+        uint256 perWhole = checker.getExpectedOut(1e18, address(wide), address(usdc));
+        assertEq(perWhole, _quoteAtTick(tick, 1e18, false), "one whole token quoted exactly as OracleLibrary would");
+        assertEq(perWhole, 733_459_778, "733.459778 USDC");
+        // the inverse of a whole token's price returns the whole token, short only of the raw-USDC floor (one part in 7e8)
+        assertApproxEqRel(checker.getExpectedOut(perWhole, address(usdc), address(wide)), 1e18, 1e10, "round trip");
+        // dust is floored at raw USDC, not at whole tokens: a millionth of a token is still 733 raw USDC
+        assertEq(checker.getExpectedOut(1e12, address(wide), address(usdc)), 733, "a millionth of a token");
+        // and a composed quote into an 8-decimal stock goes through USDC at 36 decimals
+        stockPool.setMeanTick(0, WINDOW); // 1 raw stock == 1 raw USDC, so $100 per whole stock
+        assertApproxEqRel(
+            checker.getExpectedOut(1e18, address(wide), address(stock)), 7.3345_9778e8, 1e8, "7.33 stocks per token"
+        );
+    }
+
+    /// @dev A swap that lands in a zero-liquidity moment sweeps the pool to MIN_TICK (see docs/STOCK_ACCOUNT_LISTING.md),
+    ///      and the window's mean tick sits somewhere between the real price and the floor. Over most of that range the
+    ///      checker prices an 18-decimal token1 as absurdly as an 8-decimal one (the MOO-1164 exposure is the same);
+    ///      only when the mean is within about 220,000 ticks of the floor, the pool having sat there for most of the
+    ///      window, does 10^48 scaled by the tick ratio stop fitting in 256 bits and the 18-decimal quote revert, which
+    ///      the strategy's `_tryValue` turns into an incomplete valuation.
+    function test_poolTwap_partialSweep_18DecimalToken1IsMisvaluedLikeAnyOther() public {
+        (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
+        // ANTc's second sweep: 97 s of a 180 s window at the floor, from a tick near zero (97/180 of MIN_TICK)
+        int24 partialSweep = -478_141;
+        widePool.setMeanTick(partialSweep, WINDOW);
+        stockPool.setMeanTick(partialSweep, WINDOW);
+        assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e30, "18-dec token1: absurd value");
+        assertGt(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e20, "8-dec token1: absurd value");
+        // the 18-decimal quote only stops being a number deep in the range
+        widePool.setMeanTick(-650_000, WINDOW);
+        assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e40, "still a value at -650,000");
+        widePool.setMeanTick(-700_000, WINDOW);
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e18, address(wide), address(usdc));
+    }
+
+    function test_poolTwap_minTick_8DecimalIsPricedAbsurdly_18DecimalToken1Reverts() public {
+        (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
+        stockPool.setMeanTick(TickMath.MIN_TICK, WINDOW);
+        widePool.setMeanTick(TickMath.MIN_TICK, WINDOW);
+        altPool.setMeanTick(TickMath.MIN_TICK, WINDOW);
+
+        assertGt(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e40, "8-dec token1: absurd value");
+        assertEq(checker.getExpectedOut(1e6, address(usdc), address(stock)), 0, "8-dec token1: a dollar buys nothing");
+
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e18, address(wide), address(usdc));
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e6, address(usdc), address(wide));
+
+        // an 18-decimal token0 is the mirror image: worthless, and a dollar buys an absurd amount
+        assertEq(checker.getExpectedOut(1e18, address(alt), address(usdc)), 0, "18-dec token0: worthless");
+        assertGt(checker.getExpectedOut(1e6, address(usdc), address(alt)), 1e40, "18-dec token0: absurd inverse");
+    }
+
+    function test_poolTwap_maxTick_mirrorsMinTickByLayout() public {
+        (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
+        stockPool.setMeanTick(TickMath.MAX_TICK, WINDOW);
+        widePool.setMeanTick(TickMath.MAX_TICK, WINDOW);
+        altPool.setMeanTick(TickMath.MAX_TICK, WINDOW);
+
+        assertEq(checker.getExpectedOut(1e8, address(stock), address(usdc)), 0, "8-dec token1: worthless");
+        vm.expectRevert(stdError.divisionError);
+        checker.getExpectedOut(1e6, address(usdc), address(stock));
+
+        assertEq(checker.getExpectedOut(1e18, address(wide), address(usdc)), 0, "18-dec token1: worthless");
+        assertGt(checker.getExpectedOut(1e6, address(usdc), address(wide)), 1e40, "18-dec token1: absurd inverse");
+
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e18, address(alt), address(usdc));
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e6, address(usdc), address(alt));
     }
 }
