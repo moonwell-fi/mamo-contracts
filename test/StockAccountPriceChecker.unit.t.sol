@@ -475,11 +475,28 @@ contract StockAccountPriceCheckerUnitTest is Test {
         );
     }
 
-    /// @dev A swap that lands in a zero-liquidity moment sweeps the pool to MIN_TICK (see docs/STOCK_ACCOUNT_LISTING.md).
-    ///      What the checker then reads depends on the token's decimals: an 8-decimal token1 is priced at an absurd
-    ///      value (the MOO-1164 exposure), an 18-decimal token1 cannot be priced at all, because 10^48 scaled by the
-    ///      2^128 tick ratio does not fit in 256 bits. The strategy's `_tryValue` turns that revert into an
-    ///      incomplete valuation: no orders, fees deferred, which is the safer of the two readings.
+    /// @dev A swap that lands in a zero-liquidity moment sweeps the pool to MIN_TICK (see docs/STOCK_ACCOUNT_LISTING.md),
+    ///      and the window's mean tick sits somewhere between the real price and the floor. Over most of that range the
+    ///      checker prices an 18-decimal token1 as absurdly as an 8-decimal one (the MOO-1164 exposure is the same);
+    ///      only when the mean is within about 220,000 ticks of the floor, the pool having sat there for most of the
+    ///      window, does 10^48 scaled by the tick ratio stop fitting in 256 bits and the 18-decimal quote revert, which
+    ///      the strategy's `_tryValue` turns into an incomplete valuation.
+    function test_poolTwap_partialSweep_18DecimalToken1IsMisvaluedLikeAnyOther() public {
+        (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
+        // ANTc's second sweep: 97 s of a 180 s window at the floor, from a tick near zero
+        int24 partial = -381_000;
+        widePool.setMeanTick(partial, WINDOW);
+        stockPool.setMeanTick(partial, WINDOW);
+        assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e30, "18-dec token1: absurd value");
+        assertGt(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e20, "8-dec token1: absurd value");
+        // the 18-decimal quote only stops being a number deep in the range
+        widePool.setMeanTick(-650_000, WINDOW);
+        assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e40, "still a value at -650,000");
+        widePool.setMeanTick(-700_000, WINDOW);
+        vm.expectRevert(stdError.arithmeticError);
+        checker.getExpectedOut(1e18, address(wide), address(usdc));
+    }
+
     function test_poolTwap_minTick_8DecimalIsPricedAbsurdly_18DecimalToken1Reverts() public {
         (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
         stockPool.setMeanTick(TickMath.MIN_TICK, WINDOW);
