@@ -34,7 +34,7 @@ contract RedeployStockAccountSystem is MultisigProposal {
     string internal constant REGISTRY_KEY = "STOCK_ACCOUNT_REGISTRY";
     string internal constant PRICE_CHECKER_KEY = "STOCK_ACCOUNT_PRICE_CHECKER";
     string internal constant IMPL_KEY = "STOCK_ACCOUNT_STRATEGY_IMPL";
-    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY";
+    string internal constant FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2";
 
     string internal constant V1_REGISTRY_KEY = "STOCK_ACCOUNT_REGISTRY_DEPRECATED";
     string internal constant V1_FACTORY_KEY = "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED";

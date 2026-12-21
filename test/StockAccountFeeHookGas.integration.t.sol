@@ -108,7 +108,7 @@ contract StockAccountFeeHookGasTest is Test {
         IStockAccountStrategy.BasketEntry[] memory basket = new IStockAccountStrategy.BasketEntry[](1);
         basket[0] = IStockAccountStrategy.BasketEntry({token: NVDAC, targetBps: 5_000});
         StockAccountStrategyFactory factory =
-            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2"));
         address user = makeAddr("feeHookGasUser");
         vm.prank(user);
         account = StockAccountStrategy(payable(factory.createStrategyForUser(user, basket, 5_000)));
@@ -293,6 +293,6 @@ contract StockAccountFeeHookGasTest is Test {
         names[0] = "STOCK_ACCOUNT_REGISTRY";
         names[1] = "STOCK_ACCOUNT_PRICE_CHECKER";
         names[2] = "STOCK_ACCOUNT_STRATEGY_IMPL";
-        names[3] = "STOCK_ACCOUNT_STRATEGY_FACTORY";
+        names[3] = "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2";
     }
 }

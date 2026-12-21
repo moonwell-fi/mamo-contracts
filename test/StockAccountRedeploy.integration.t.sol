@@ -143,7 +143,7 @@ contract StockAccountRedeployTest is Test {
         assertEq(entries.length, 12, "twelve stocks on the list");
         assertEq(targets.length, 7 + entries.length, "five wiring actions, twelve listings, two v1 actions");
 
-        address factoryV2 = addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY");
+        address factoryV2 = addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2");
         address[5] memory wiringTargets =
             [registryV2, address(mamoRegistry), address(mamoRegistry), address(mamoRegistry), factoryV2];
         bytes4[5] memory wiringSelectors = [
@@ -208,7 +208,7 @@ contract StockAccountRedeployTest is Test {
         );
 
         assertTrue(
-            mamoRegistry.hasRole(backendRole, addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY")),
+            mamoRegistry.hasRole(backendRole, addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2")),
             "v2 factory holds BACKEND_ROLE"
         );
         assertFalse(
@@ -227,7 +227,7 @@ contract StockAccountRedeployTest is Test {
 
     function _proveV2Lifecycle() internal {
         StockAccountStrategyFactory factory =
-            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2"));
 
         address predicted = factory.computeStrategyAddress(user);
         assertEq(predicted.code.length, 0, "nothing at the predicted address yet");
@@ -298,6 +298,6 @@ contract StockAccountRedeployTest is Test {
         names[0] = "STOCK_ACCOUNT_REGISTRY";
         names[1] = "STOCK_ACCOUNT_PRICE_CHECKER";
         names[2] = "STOCK_ACCOUNT_STRATEGY_IMPL";
-        names[3] = "STOCK_ACCOUNT_STRATEGY_FACTORY";
+        names[3] = "STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2";
     }
 }

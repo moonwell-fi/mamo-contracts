@@ -7,7 +7,7 @@ import {MamoStrategyRegistry} from "@contracts/MamoStrategyRegistry.sol";
 import {StockAccountPriceChecker} from "@contracts/StockAccountPriceChecker.sol";
 import {StockAccountRegistry} from "@contracts/StockAccountRegistry.sol";
 import {StockAccountStrategy} from "@contracts/StockAccountStrategy.sol";
-import {StockAccountStrategyFactory} from "@contracts/StockAccountStrategyFactory.sol";
+import {StockAccountStrategyFactoryV2} from "@contracts/StockAccountStrategyFactoryV2.sol";
 import {Script} from "@forge-std/Script.sol";
 import {console} from "@forge-std/console.sol";
 import {Addresses} from "@fps/addresses/Addresses.sol";
@@ -33,6 +33,7 @@ contract DeployStockAccounts is Script {
     string internal constant REGISTRY_NAME = "STOCK_ACCOUNT_REGISTRY";
     string internal constant PRICE_CHECKER_NAME = "STOCK_ACCOUNT_PRICE_CHECKER";
     string internal constant IMPL_NAME = "STOCK_ACCOUNT_STRATEGY_IMPL";
+    /// @dev StockAccountStrategyFactoryV2, proposal 024; the unsuffixed key is the factory it replaces
     string internal constant FACTORY_NAME = "STOCK_ACCOUNT_STRATEGY_FACTORY";
 
     /// @notice Staleness bound of the USDC/USD hop every Chainlink entry is quoted through
@@ -209,7 +210,7 @@ contract DeployStockAccounts is Script {
         console.log("step 5: strategy type id is %s", strategyTypeId);
     }
 
-    /// @notice Deploys the StockAccountStrategyFactory, or returns the one already recorded in addresses
+    /// @notice Deploys the StockAccountStrategyFactoryV2, or returns the one already recorded in addresses
     function _deployFactory(address stockRegistry, uint256 strategyTypeId) internal returns (address) {
         if (addresses.isAddressSet(FACTORY_NAME)) {
             address existing = addresses.getAddress(FACTORY_NAME);
@@ -218,7 +219,7 @@ contract DeployStockAccounts is Script {
         }
 
         vm.startBroadcast();
-        StockAccountStrategyFactory factory = new StockAccountStrategyFactory(
+        StockAccountStrategyFactoryV2 factory = new StockAccountStrategyFactoryV2(
             addresses.getAddress(config.admin),
             addresses.getAddress(config.backend),
             addresses.getAddress("MAMO_STRATEGY_REGISTRY"),
@@ -230,7 +231,7 @@ contract DeployStockAccounts is Script {
         vm.stopBroadcast();
 
         addresses.addAddress(FACTORY_NAME, address(factory), true);
-        console.log("step 6: StockAccountStrategyFactory deployed at %s", address(factory));
+        console.log("step 6: StockAccountStrategyFactoryV2 deployed at %s", address(factory));
 
         return address(factory);
     }

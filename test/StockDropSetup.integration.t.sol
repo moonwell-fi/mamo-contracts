@@ -73,7 +73,14 @@ contract StockDropSetupTest is Test {
 
         // The deployer's EIP-7702 delegation reads as a contract to FPS; a nonce-0 throwaway replaces it anyway
         vm.etch(DEPLOYER_EOA, "");
-        addresses = PinnedAddresses.load("./addresses");
+        // 017's deployments are in the book now, at addresses with no code at this pin. Left out, so the proposal
+        // deploys them here as it did on mainnet.
+        string[] memory deployedLater = new string[](2);
+        deployedLater[0] = "DROP_AUTOMATION_V2";
+        deployedLater[1] = "MAMO_STAKING_REGISTRY_V2";
+        addresses = PinnedAddresses.loadWithout(
+            "./addresses", "./script/stock-accounts/addresses-rehearsal/stock-drop", deployedLater
+        );
         vm.makePersistent(address(addresses));
         addresses.changeAddress("DEPLOYER_EOA", makeAddr("stockDropDeployer"), false);
 
@@ -339,7 +346,7 @@ contract StockDropSetupTest is Test {
     /// @dev Created by the live v2 factory the app uses
     function _proveStockAccountPaysDropAutomation() internal returns (address) {
         StockAccountStrategyFactory factory =
-            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY"));
+            StockAccountStrategyFactory(addresses.getAddress("STOCK_ACCOUNT_STRATEGY_FACTORY_DEPRECATED_2"));
         address drop = addresses.getAddress("DROP_AUTOMATION_V2");
         IERC20 usdc = IERC20(addresses.getAddress("USDC"));
 

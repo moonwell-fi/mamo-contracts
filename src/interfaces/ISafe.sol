@@ -60,5 +60,16 @@ interface ISafe {
         external
         returns (bool success);
 
+    function execTransactionFromModuleReturnData(address to, uint256 value, bytes calldata data, Operation operation)
+        external
+        returns (bool success, bytes memory returnData);
+
     function enableModule(address module) external;
+
+    function disableModule(address prevModule, address module) external;
+
+    function getModulesPaginated(address start, uint256 pageSize)
+        external
+        view
+        returns (address[] memory array, address next);
 }
