@@ -64,8 +64,8 @@ by construction, however well known the issuer is. Centrifuge's tokens on Base, 
 even match each other: deSPXA and deJTRSY have different code, different transfer hooks and different
 mint contracts, so there is no issuer-wide rule to check; what they share is the key that deployed
 them. Such a token is therefore allowlisted one at a time in `script/stock-accounts/issuers.json`,
-pinned by its runtime code hash and by the issuer's deployer, with a link to the issuer's own page
-for the address. For an allowlisted token the script checks those two pins instead of the Coinbase
+pinned by its runtime code hash and by the issuer's deployer, with the place the address was confirmed
+against the issuer's own publication (or `unconfirmed` until someone has). For an allowlisted token the script checks those two pins instead of the Coinbase
 comparison and skips the mint scan; every other guard runs unchanged. Listed allowlisted tokens are
 left out of the reference set, so a later Coinbase candidate is still compared with Coinbase tokens
 only.
