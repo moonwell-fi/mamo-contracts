@@ -1,0 +1,155 @@
+{
+  "version": "1.0",
+  "chainId": "8453",
+  "createdAt": 1797866725683,
+  "meta": {
+    "name": "Stock accounts: list IQQ, IVV, deSPXA",
+    "description": "StockAccountRegistry listToken(IQQc, {Active, PoolTwap, pool 0x6A8D692Bbb4f5985cc22DCB6d2Ba0a6a50f555D9, no Chainlink feed}). StockAccountRegistry listToken(IVVc, {Active, PoolTwap, pool 0xFFB4a6e8705b25DcB593B4AC1756B8fd3A558aa9, no Chainlink feed}). StockAccountRegistry listToken(deSPXA, {Active, PoolTwap, pool 0xffD8f6ABd05B817dB2b7058A19D62367E3B21Fce, no Chainlink feed}).",
+    "txBuilderVersion": "1.18.0",
+    "createdFromSafeAddress": "0x26c158A4CD56d148c554190A95A921d90F00C160",
+    "createdFromOwnerAddress": ""
+  },
+  "transactions": [
+    {
+      "to": "0xE5312013c603Fe0F73eB3DD56a41964F6756eEDc",
+      "value": "0",
+      "data": "0x5874e177000000000000000000000000b20000000000000000000054e32549296d805cb2000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000000000000000000000000000006a8d692bbb4f5985cc22dcb6d2ba0a6a50f555d90000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": {
+        "inputs": [
+          {
+            "internalType": "address",
+            "name": "token",
+            "type": "address"
+          },
+          {
+            "components": [
+              {
+                "internalType": "uint8",
+                "name": "status",
+                "type": "uint8"
+              },
+              {
+                "internalType": "uint8",
+                "name": "source",
+                "type": "uint8"
+              },
+              {
+                "internalType": "address",
+                "name": "pool",
+                "type": "address"
+              },
+              {
+                "internalType": "address",
+                "name": "chainlinkFeed",
+                "type": "address"
+              }
+            ],
+            "internalType": "struct IStockAccountRegistry.TokenConfig",
+            "name": "cfg",
+            "type": "tuple"
+          }
+        ],
+        "name": "listToken",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "token": "0xB20000000000000000000054E32549296d805CB2",
+        "cfg": "[1,0,\"0x6A8D692Bbb4f5985cc22DCB6d2Ba0a6a50f555D9\",\"0x0000000000000000000000000000000000000000\"]"
+      }
+    },
+    {
+      "to": "0xE5312013c603Fe0F73eB3DD56a41964F6756eEDc",
+      "value": "0",
+      "data": "0x5874e177000000000000000000000000b200000000000000000000edd89a22daa6fc781000000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffb4a6e8705b25dcb593b4ac1756b8fd3a558aa90000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": {
+        "inputs": [
+          {
+            "internalType": "address",
+            "name": "token",
+            "type": "address"
+          },
+          {
+            "components": [
+              {
+                "internalType": "uint8",
+                "name": "status",
+                "type": "uint8"
+              },
+              {
+                "internalType": "uint8",
+                "name": "source",
+                "type": "uint8"
+              },
+              {
+                "internalType": "address",
+                "name": "pool",
+                "type": "address"
+              },
+              {
+                "internalType": "address",
+                "name": "chainlinkFeed",
+                "type": "address"
+              }
+            ],
+            "internalType": "struct IStockAccountRegistry.TokenConfig",
+            "name": "cfg",
+            "type": "tuple"
+          }
+        ],
+        "name": "listToken",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "token": "0xb200000000000000000000EdD89A22DAA6Fc7810",
+        "cfg": "[1,0,\"0xFFB4a6e8705b25DcB593B4AC1756B8fd3A558aa9\",\"0x0000000000000000000000000000000000000000\"]"
+      }
+    },
+    {
+      "to": "0xE5312013c603Fe0F73eB3DD56a41964F6756eEDc",
+      "value": "0",
+      "data": "0x5874e1770000000000000000000000009c5c365e764829876243d0b289733b9d2b72968500000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffd8f6abd05b817db2b7058a19d62367e3b21fce0000000000000000000000000000000000000000000000000000000000000000",
+      "contractMethod": {
+        "inputs": [
+          {
+            "internalType": "address",
+            "name": "token",
+            "type": "address"
+          },
+          {
+            "components": [
+              {
+                "internalType": "uint8",
+                "name": "status",
+                "type": "uint8"
+              },
+              {
+                "internalType": "uint8",
+                "name": "source",
+                "type": "uint8"
+              },
+              {
+                "internalType": "address",
+                "name": "pool",
+                "type": "address"
+              },
+              {
+                "internalType": "address",
+                "name": "chainlinkFeed",
+                "type": "address"
+              }
+            ],
+            "internalType": "struct IStockAccountRegistry.TokenConfig",
+            "name": "cfg",
+            "type": "tuple"
+          }
+        ],
+        "name": "listToken",
+        "payable": false
+      },
+      "contractInputsValues": {
+        "token": "0x9c5C365e764829876243d0b289733B9D2b729685",
+        "cfg": "[1,0,\"0xffD8f6ABd05B817dB2b7058A19D62367E3B21Fce\",\"0x0000000000000000000000000000000000000000\"]"
+      }
+    }
+  ]
+}
