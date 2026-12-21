@@ -484,9 +484,9 @@ contract StockAccountPriceCheckerUnitTest is Test {
     function test_poolTwap_partialSweep_18DecimalToken1IsMisvaluedLikeAnyOther() public {
         (MockERC20Decimals wide, MockCLPoolObserve widePool) = _listWide();
         // ANTc's second sweep: 97 s of a 180 s window at the floor, from a tick near zero
-        int24 partial = -381_000;
-        widePool.setMeanTick(partial, WINDOW);
-        stockPool.setMeanTick(partial, WINDOW);
+        int24 partialSweep = -381_000;
+        widePool.setMeanTick(partialSweep, WINDOW);
+        stockPool.setMeanTick(partialSweep, WINDOW);
         assertGt(checker.getExpectedOut(1e18, address(wide), address(usdc)), 1e30, "18-dec token1: absurd value");
         assertGt(checker.getExpectedOut(1e8, address(stock), address(usdc)), 1e20, "8-dec token1: absurd value");
         // the 18-decimal quote only stops being a number deep in the range
